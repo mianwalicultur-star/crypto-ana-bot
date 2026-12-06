@@ -6,7 +6,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 TOKEN = os.getenv("TOKEN")
 
 # TUMHARI ID - 920204030
-MY_CHAT_ID = 920204030
+MY_CHAT_ID = 5148654366
 
 stats = {"win": 0, "loss": 0, "total": 0, "net": 0.0}
 active_trade = None
