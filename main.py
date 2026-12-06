@@ -3,7 +3,6 @@ import json
 import re
 import threading
 import time
-import schedule
 from datetime import datetime
 from flask import Flask
 from telegram import Update
