@@ -2,7 +2,7 @@ import asyncio, requests
 from telegram import Bot
 
 # YAHAN APNA TOKEN LIKHO - Jo tumne upar bheja tha
-TOKEN = "APNA_TOKEN_YAHAN_PASTE_KARO"
+TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
 CHAT_ID = 5148654366
 
 async def check_gold():
