@@ -1,6 +1,5 @@
 import requests
 import threading
-import time
 from datetime import datetime
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
@@ -14,6 +13,9 @@ app = Flask(__name__)
 @app.route('/')
 def home():
     return "Gold Bot ON hai"
+
+def run_flask():
+    app.run(host="0.0.0.0", port=10000)
 
 def get_okx_price():
     try:
@@ -77,7 +79,8 @@ async def signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         await update.message.reply_text(f"Abhi koi Signal nahi.\nFaraq sirf {faraq:.2f} hai. 5 se zyada hone par signal dunga.")
 
-def run_bot():
+if __name__ == "__main__":
+    threading.Thread(target=run_flask, daemon=True).start()
     application = ApplicationBuilder().token(TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("gold", gold))
@@ -85,8 +88,3 @@ def run_bot():
     application.add_handler(CommandHandler("market", market_check))
     application.add_handler(CommandHandler("signal", signal))
     application.run_polling()
-
-threading.Thread(target=run_bot, daemon=True).start()
-
-if __name__ == "__main__":
-    app.run(host="0.0.0.0", port=10000)
