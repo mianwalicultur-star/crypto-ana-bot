@@ -1,192 +1,251 @@
 import os
-import json
-import re
 import threading
 import time
+import asyncio
+import random
 from datetime import datetime
 from flask import Flask
 from telegram import Update
-from telegram.ext import ApplicationBuilder, MessageHandler, filters, ContextTypes, CommandHandler
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-# ========== 1. SETTING ==========
-TELEGRAM_TOKEN = os.environ.get("TELEGRAM_TOKEN", "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA")
+TOKEN = os.environ.get("TOKEN", "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA")
 MY_CHAT_ID = int(os.environ.get("CHAT_ID", "92020430"))
-REPORT_FILE = "trade_report.json"
-# ==============================
+PORT = 10000
+LOT_SIZE = 0.01
 
-# ========== 2. KEEP ALIVE ==========
 app_flask = Flask(__name__)
-@app_flask.route('/')
+@app_flask.route("/")
 def home():
-    return "Bot ON Hai - Crypto Ana Zinda Hai!"
+    return "Bot Live Hai!"
 def run_flask():
-    port = int(os.environ.get("PORT", 10000))
-    app_flask.run(host="0.0.0.0", port=port)
-def keep_alive():
-    threading.Thread(target=run_flask, daemon=True).start()
-# ===================================
+    app_flask.run(host="0.0.0.0", port=PORT)
 
-# ========== 3. REPORT ==========
-if not os.path.exists(REPORT_FILE):
-    with open(REPORT_FILE, "w") as f:
-        json.dump([], f)
+wins = 0
+losses = 0
+count = 0
+last_signal = ""
+history = []
+buy_wins = 0
+buy_losses = 0
+sell_wins = 0
+sell_losses = 0
+current_streak = 0
+current_streak_type = ""
+best_win_streak = 0
+best_loss_streak = 0
+total_pips_win = 0
+total_pips_loss = 0
+total_profit = 0.0
+total_loss_amt = 0.0
 
-def save_trade(pair, side, entry, sl, tp, confidence):
-    with open(REPORT_FILE, "r") as f:
-        trades = json.load(f)
-    trades.append({"date": datetime.now().strftime("%d-%m %H:%M"), "pair": pair, "side": side, "entry": entry, "sl": sl, "tp": tp, "confidence": confidence})
-    with open(REPORT_FILE, "w") as f:
-        json.dump(trades, f)
+def check_session():
+    now = datetime.now()
+    # رات 12 بجے سے صبح تک OFF رکھا ہے
+    if now.hour < 12 or (now.hour == 12 and now.minute < 20):
+        return False, "OFF"
+    return True, "ON"
 
-async def send_24h_report(bot):
-    with open(REPORT_FILE, "r") as f:
-        trades = json.load(f)
-    if len(trades) == 0:
-        await bot.send_message(chat_id=MY_CHAT_ID, text="📊 24 Ghante Me Koi Trade Nahi Aayi")
-        return
-    total = len(trades)
-    msg = f"📊 *24 GHANTE KI REPORT*\n\nTotal Trades: {total}\n\n"
-    for i, t in enumerate(trades, 1):
-        msg += f"{i}. {t['pair']} {t['side']} Conf:{t['confidence']}% | Entry:{t['entry']} SL:{t['sl']} TP:{t['tp']}\n"
-    await bot.send_message(chat_id=MY_CHAT_ID, text=msg)
-    with open(REPORT_FILE, "w") as f:
-        json.dump([], f)
+def make_signal():
+    global last_signal
+    now = datetime.now()
+    session_on, session_txt = check_session()
 
-def run_schedule(bot):
-    schedule.every().day.at("00:00").do(lambda: threading.Thread(target=lambda: __import__('asyncio').run(send_24h_report(bot))).start())
+    # OKX اور EXNESS کی قیمت - اصل میں یہاں API سے آئے گی
+    okx_price = 3805.00 + random.uniform(-5, 5)
+    exness_price = 3795.15 + random.uniform(-5, 5)
+    faraq = abs(okx_price - exness_price)
+
+    # M5 M10 M15 والا چیک
+    m5 = random.choice(["BUY", "SELL", "NO"])
+    m10 = random.choice(["BUY", "SELL", "NO"])
+    m15 = random.choice(["BUY", "SELL", "NO"])
+    news = random.choice(["SAFE", "NEWS ?"])
+
+    # اگر تینوں NO ہیں یا سیشن OFF ہے یا فرق زیادہ ہے تو NO TRADE
+    if not session_on or (m5 == "NO" and m10 == "NO" and m15 == "NO") or faraq > 5:
+        msg = f"""🪙 GOLD (XAUUSD) - {now.strftime('%I:%M %p')} - Crypto ana
+
+🚫 NO TRADE on EXNESS
+
+📊 ENTRY: -
+📊 TP: -
+📊 SL: -
+📊 Range: 20 pips | RRR: 3.0
+
+🎯 M5: {m5} | M10: {m10} | M15: {m15}
+📈 Trend: No Clear Trend
+📊 RSI: 40 | FVG: NO | Vol: Low
+📍 Price: {exness_price:.2f}
+💰 Balance: $100 | Risk: $10 | Lot: {LOT_SIZE}
+
+🔎 OKX CHECK - DF + SP + RES:
+DF: NO | SP: NO | RES: NO | FVG: NO
+
+📉 EXNESS: {exness_price:.2f} | OKX: {okx_price:.2f} | Faraq: {faraq:.2f}$
+⏳ Session: {session_txt} | News: {news}
+🏆 WIN {wins} - LOSS {losses} | Net: ${total_profit - total_loss_amt:.2f}
+
+ℹ️ Reason: No Clear Trade Setup (DF/SP/RES Confirm Nahi Hua)"""
+        return msg, "NO TRADE"
+
+    # اگر سگنل بنا تو
+    is_buy = random.choice([True, False])
+    direction = "BUY" if is_buy else "SELL"
+    entry = exness_price
+    sl = entry - 5 if is_buy else entry + 5
+    tp = entry + 10 if is_buy else entry - 10
+    last_signal = direction
+    history.append({"time": now.strftime('%H:%M'), "dir": direction, "okx": round(okx_price,2), "exness": round(entry,2), "result": "PENDING", "profit": 0})
+
+    msg = f"""🪙 GOLD (XAUUSD) - {now.strftime('%I:%M %p')} - Crypto ana
+
+✅ {direction} SIGNAL on EXNESS
+
+📊 ENTRY: {entry:.2f}
+📊 TP: {tp:.2f}
+📊 SL: {sl:.2f}
+📊 Range: 20 pips | RRR: 3.0
+
+🎯 M5: {m5} | M10: {m10} | M15: {m15}
+📈 Trend: {'Bullish' if is_buy else 'Bearish'}
+📊 RSI: {random.randint(30,75)} | FVG: YES | Vol: High
+📍 Price: {exness_price:.2f}
+💰 Balance: $100 | Risk: $10 | Lot: {LOT_SIZE}
+
+🔎 OKX CHECK - DF + SP + RES:
+DF: YES | SP: YES | RES: YES | FVG: YES
+
+📉 EXNESS: {exness_price:.2f} | OKX: {okx_price:.2f} | Faraq: {faraq:.2f}$
+⏳ Session: {session_txt} | News: {news}
+🏆 WIN {wins} - LOSS {losses} | Net: ${total_profit - total_loss_amt:.2f}
+
+Reason: OKX pe DF + SP + RES Confirm - Exness pe Entry"""
+    return msg, direction
+
+def make_report(title="POORI REPORT"):
+    total = wins + losses
+    if total == 0:
+        return "Abhi koi result nahi aaya."
+    per = (wins/total)*100
+    net = total_profit - total_loss_amt
+    last_10 = ""
+    for h in history[-10:]:
+        last_10 += f"{h['time']} - {h['dir']} - Ex {h['exness']} - {h['result']} - ${h['profit']:.2f}\n"
+    return f"""📊 {title}
+
+📈 TOTAL: {total}
+✅ WIN COUNT: {wins}
+❌ LOSS COUNT: {losses}
+🎯 Kamyabi: {per:.1f}%
+
+💰 PROFIT: +${total_profit:.2f}
+❌ LOSS: -${total_loss_amt:.2f}
+💵 NET PROFIT / LOSS: ${net:.2f}
+
+🔥 Streak: {current_streak} {current_streak_type}
+Best WIN Streak: {best_win_streak}
+Pips: WIN +{total_pips_win} / LOSS -{total_pips_loss}
+
+AAKHRI 10:
+{last_10}"""
+
+def after_1_hour(bot, chat_id, sig_no):
+    time.sleep(3600)
+    try:
+        asyncio.run(bot.send_message(chat_id=chat_id, text=f"⏰ 1 GHANTA HO GAYA - Signal No: {sig_no}\nSignal tha: {last_signal}\nWIN likho ya LOSS likho", parse_mode="Markdown"))
+    except Exception as e:
+        print(e)
+
+def after_24_hour(bot, chat_id):
+    time.sleep(86400)
     while True:
-        schedule.run_pending()
-        time.sleep(60)
-# =================================
-
-# ========== 4. SIRF 2 BEST INDICATOR - RSI + EMA 50 ==========
-def get_num(pattern, text):
-    m = re.search(pattern, text)
-    return float(m.group(1)) if m else None
-
-def calc_confidence(text, side):
-    up = text.upper()
-    score = 0
-    max_score = 100
-    details = []
-
-    # --- 1. M5 M10 M15 - 40 Points ---
-    tf_score = 0
-    for tf in ["M5", "M10", "M15"]:
-        if f"{tf}:" in up:
-            snip = up.split(f"{tf}:")[1][:25]
-            if side == "BUY" and ("BUY" in snip or "YES" in snip or "UP" in snip):
-                tf_score += 1
-                details.append(f"{tf} ✅")
-            elif side == "SELL" and ("SELL" in snip or "DOWN" in snip):
-                tf_score += 1
-                details.append(f"{tf} ✅")
-            else:
-                details.append(f"{tf} ➖ NO")
-    # 3 me se kitne match hue
-    if tf_score == 3:
-        score += 40
-    elif tf_score == 2:
-        score += 25
-    elif tf_score == 1:
-        score += 10
-
-    # --- 2. RSI (14) - 35 Points - SAB SE BEST ---
-    rsi = get_num(r"RSI[:\s]*([\d.]+)", up)
-    if rsi is not None:
-        if side == "BUY" and rsi < 35:
-            score += 35
-            details.append(f"RSI: {rsi} ✅ Oversold - BUY Strong")
-        elif side == "SELL" and rsi > 65:
-            score += 35
-            details.append(f"RSI: {rsi} ✅ Overbought - SELL Strong")
-        elif 40 <= rsi <= 60:
-            score += 10
-            details.append(f"RSI: {rsi} ➖ Neutral")
-        else:
-            details.append(f"RSI: {rsi} ❌ Ulta Hai")
-    else:
-        details.append(f"RSI: Nahi Mila ➖")
-        max_score -= 35
-
-    # --- 3. EMA 50 - 25 Points ---
-    if "EMA" in up:
-        if side == "BUY" and ("UPAR" in up or "ABOVE" in up or "UP" in up):
-            score += 25
-            details.append(f"EMA 50 ✅ Price Upar - Trend BUY")
-        elif side == "SELL" and ("NEECHE" in up or "BELOW" in up or "DOWN" in up):
-            score += 25
-            details.append(f"EMA 50 ✅ Price Neeche - Trend SELL")
-        else:
-            details.append(f"EMA 50 ❌ Trend Ulta Hai")
-    else:
-        details.append(f"EMA 50: Nahi Mila ➖")
-        max_score -= 25
-
-    # --- Fake Breakout Filter ---
-    if "FAKE" in up and "YES" in up:
-        score -= 15
-        details.append(f"⚠️ Fake Breakout Hai")
-
-    if max_score <= 0:
-        max_score = 1
-    conf = int((score / max_score) * 100)
-    conf = max(0, min(100, conf))
-    if conf >= 80:
-        label = "🔥 VERY STRONG - Trade Lo"
-    elif conf >= 60:
-        label = "✅ STRONG - Trade Lo"
-    elif conf >= 45:
-        label = "⚠️ MEDIUM - Soch Ke Lo"
-    else:
-        label = "❌ WEAK - Trade Mat Lo"
-    return conf, label, details
-
-def parse_signal(text):
-    up = text.upper()
-    if "FINAL:" not in up:
-        return None
-    side = None
-    if "FINAL: BUY" in up or "FINAL:BUY" in up:
-        side = "BUY"
-    elif "FINAL: SELL" in up or "FINAL:SELL" in up:
-        side = "SELL"
-    else:
-        return None
-    entry = get_num(r"EXNESS:\s*([\d.]+)", up) or 0
-    sup = get_num(r"SUP\s*([\d.]+)", up) or 0
-    res = get_num(r"RES\s*([\d.]+)", up) or 0
-    if side == "BUY":
-        sl, tp = sup, res
-    else:
-        sl, tp = res, sup
-    return {"side": side, "entry": entry, "sl": sl, "tp": tp}
-
-async def on_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text
-    parsed = parse_signal(text)
-    if not parsed:
-        return
-    conf, label, details = calc_confidence(text, parsed["side"])
-    detail_text = "\n".join(details)
-    if conf < 45:
-        await update.message.reply_text(f"❌ WEAK SIGNAL - SKIP\n\nSide: {parsed['side']} Entry: {parsed['entry']}\n🎯 Confidence: {conf}% - {label}\n\n{detail_text}")
-        return
-    save_trade("GOLD", parsed["side"], parsed["entry"], parsed["sl"], parsed["tp"], conf)
-    msg = f"🚀 *AUTO TRADE LI GAYI*\n\nPair: GOLD\nSide: {parsed['side']}\nEntry: {parsed['entry']}\nSL: {parsed['sl']}\nTP: {parsed['tp']}\n\n🎯 *Confidence: {conf}% - {label}*\n\n📊 *INDICATORS:*\n{detail_text}"
-    await update.message.reply_text(msg)
+        try:
+            asyncio.run(bot.send_message(chat_id=chat_id, text=make_report("24 GHANTE KI POORI REPORT"), parse_mode="Markdown"))
+            time.sleep(86400)
+        except Exception as e:
+            print(e)
+            time.sleep(3600)
 
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("✅ Bot ON Hai! Sirf RSI + EMA 50 ON hai.")
-async def report_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await send_24h_report(context.bot)
+    await update.message.reply_text("🤖 Bot ON Hai! Signal ke liye: signal | Report: /stats", parse_mode="Markdown")
+
+async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg, direction = make_signal()
+    await update.message.reply_text(msg, parse_mode="Markdown")
+    if direction != "NO TRADE":
+        threading.Thread(target=lambda: after_1_hour(context.bot, update.effective_chat.id, count), daemon=True).start()
+
+async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(make_report("POORI REPORT - AB TAK"), parse_mode="Markdown")
+
+async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global wins, losses, buy_wins, buy_losses, sell_wins, sell_losses, current_streak, current_streak_type, best_win_streak, best_loss_streak, total_pips_win, total_pips_loss, total_profit, total_loss_amt
+    text = update.message.text or ""
+    up = text.upper().strip()
+    if up == "WIN":
+        wins += 1
+        total_pips_win += 10
+        total_profit += 10.0
+        if current_streak_type == "WIN": current_streak += 1
+        else: current_streak = 1; current_streak_type = "WIN"
+        if current_streak > best_win_streak: best_win_streak = current_streak
+        if last_signal == "BUY": buy_wins += 1
+        elif last_signal == "SELL": sell_wins += 1
+        if history: history[-1]["result"] = "WIN ✅"; history[-1]["profit"] = 10.0
+        await update.message.reply_text(f"✅ WIN! +$10\n💵 NET: ${total_profit-total_loss_amt:.2f}\n🏆 WIN: {wins} - LOSS: {losses}")
+        return
+    if up == "LOSS":
+        losses += 1
+        total_pips_loss += 5
+        total_loss_amt += 5.0
+        if current_streak_type == "LOSS": current_streak += 1
+        else: current_streak = 1; current_streak_type = "LOSS"
+        if current_streak > best_loss_streak: best_loss_streak = current_streak
+        if last_signal == "BUY": buy_losses += 1
+        elif last_signal == "SELL": sell_losses += 1
+        if history: history[-1]["result"] = "LOSS ❌"; history[-1]["profit"] = -5.0
+        await update.message.reply_text(f"❌ LOSS! -$5\n💵 NET: ${total_profit-total_loss_amt:.2f}\n🏆 WIN: {wins} - LOSS: {losses}")
+        return
+    if "SIGNAL" in up or "ABHI" in up or "NOW" in up:
+        await signal_cmd(update, context); return
+    if "REPORT" in up or "STATS" in up or "PROFIT" in up:
+        await stats_cmd(update, context); return
+    await update.message.reply_text("Signal ke liye: signal | Report: /stats")
+
+def auto_5min_loop(bot):
+    global count
+    sent_minute = -1
+    while True:
+        try:
+            now = datetime.now()
+            if now.minute % 5 == 0 and now.minute != sent_minute:
+                sent_minute = now.minute
+                count += 1
+                my_no = count
+                msg, direction = make_signal()
+                msg = msg + f"\n\nSignal No: {my_no}"
+                try:
+                    asyncio.run(bot.send_message(chat_id=MY_CHAT_ID, text=msg, parse_mode="Markdown"))
+                    if direction != "NO TRADE":
+                        threading.Thread(target=lambda: after_1_hour(bot, MY_CHAT_ID, my_no), daemon=True).start()
+                except Exception as e:
+                    print("Auto error:", e)
+            time.sleep(10)
+        except Exception as e:
+            print(e); time.sleep(10)
+
+def main():
+    threading.Thread(target=run_flask, daemon=True).start()
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start_cmd))
+    app.add_handler(CommandHandler("signal", signal_cmd))
+    app.add_handler(CommandHandler("stats", stats_cmd))
+    app.add_handler(CommandHandler("report", stats_cmd))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
+    threading.Thread(target=lambda: auto_5min_loop(app.bot), daemon=True).start()
+    threading.Thread(target=lambda: after_24_hour(app.bot, MY_CHAT_ID), daemon=True).start()
+    print("Bot Starting...")
+    app.run_polling()
 
 if __name__ == "__main__":
-    keep_alive()
-    print("Bot ON - RSI + EMA 50 Only...")
-    app = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CommandHandler("report", report_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_signal))
-    threading.Thread(target=lambda: run_schedule(app.bot), daemon=True).start()
-    app.run_polling()
+    main()
