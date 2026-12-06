@@ -1,4 +1,5 @@
 import os
+import asyncio
 import requests
 import threading
 from telegram import Update
@@ -15,7 +16,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Gold Bot ON hai"
+    return "Bot ON hai"
 
 def run_flask():
     p = os.environ.get("PORT", 10000)
@@ -34,15 +35,17 @@ def get_price(url):
     return None
 
 def get_gold():
-    p = get_price("https://api.gold-api.com/price/XAU")
+    u1 = "https://api.gold-api.com/price/XAU"
+    p = get_price(u1)
     if p is not None:
         return p
-    p = get_price("https://data-asg.goldprice.org/db/XAUUSD.json")
+    u2 = "https://data-asg.goldprice.org/db/XAUUSD.json"
+    p = get_price(u2)
     if p is not None:
         return p
-    url = "https://api.binance.com/api/v3/ticker/price"
-    url = url + "?symbol=PAXGUSDT"
-    r = requests.get(url, timeout=10)
+    u3 = "https://api.binance.com/api/v3/ticker/price"
+    u3 = u3 + "?symbol=PAXGUSDT"
+    r = requests.get(u3, timeout=10)
     if r.status_code == 200:
         return float(r.json()["price"])
     return None
@@ -55,7 +58,7 @@ def market_open():
 
 async def start(update, context):
     a = "Assalam-o-Alaikum Romi!"
-    b = "Gold Bot ON hai."
+    b = "Gold Bot ON ho gaya hai."
     c = "Commands:"
     d = "/gold - Gold Rate"
     e = "/test - Bot zinda hai?"
@@ -74,8 +77,7 @@ async def gold(update, context):
     a = "Gold Rate:"
     b = "OKX: " + str(okx)
     c = "Exness: " + str(ex)
-    f = str(round(abs(okx - ex), 2))
-    d = "Faraq: " + f + " Dollar"
+    d = "Faraq: " + str(round(abs(okx - ex), 2))
     msg = a + NL + b + NL + c + NL + d
     await update.message.reply_text(msg)
 
@@ -87,8 +89,9 @@ async def test(update, context):
     else:
         m = "BAND HAI"
     f = 0
-    if okx is not None and ex is not None:
-        f = round(abs(okx - ex), 2)
+    if okx is not None:
+        if ex is not None:
+            f = round(abs(okx - ex), 2)
     a = "HAN Romi! Kaam kar raha hun!"
     b = "Market: " + m
     c = "OKX: " + str(okx)
@@ -100,7 +103,7 @@ async def test(update, context):
 async def market_check(update, context):
     okx = get_gold()
     if okx is None:
-        m = "NAHI Romi! Market NAZAR NAHI aa rahi."
+        m = "NAHI Romi! Nazar nahi aa rahi."
         await update.message.reply_text(m)
         return
     if market_open():
@@ -110,8 +113,7 @@ async def market_check(update, context):
     a = "Market Check:"
     b = "OKX: HAN dikh rahi hai"
     c = "Rate: " + str(okx)
-    d = "Exness: HAN dikh rahi hai"
-    msg = a + NL + NL + m + NL + NL + b + NL + c + NL + d + NL + c
+    msg = a + NL + NL + m + NL + NL + b + NL + c
     await update.message.reply_text(msg)
 
 async def signal(update, context):
@@ -126,21 +128,22 @@ async def signal(update, context):
         b = "OKX: " + str(okx)
         c = "Exness: " + str(ex)
         d = "Faraq: " + str(round(faraq, 2))
-        e = "OKX se BUY, Exness par SELL"
+        e = "OKX se BUY karo"
         msg = a + NL + b + NL + c + NL + d + NL + e
         await update.message.reply_text(msg)
     else:
         a = "Abhi koi Signal nahi."
-        b = "Faraq sirf " + str(round(faraq, 2)) + " hai."
+        b = "Faraq sirf " + str(round(faraq, 2))
         msg = a + NL + b
         await update.message.reply_text(msg)
 
 if __name__ == "__main__":
+    asyncio.set_event_loop(asyncio.new_event_loop())
     threading.Thread(target=run_flask, daemon=True).start()
-    application = ApplicationBuilder().token(TOKEN).build()
-    application.add_handler(CommandHandler("start", start))
-    application.add_handler(CommandHandler("gold", gold))
-    application.add_handler(CommandHandler("test", test))
-    application.add_handler(CommandHandler("market", market_check))
-    application.add_handler(CommandHandler("signal", signal))
-    application.run_polling()
+    app2 = ApplicationBuilder().token(TOKEN).build()
+    app2.add_handler(CommandHandler("start", start))
+    app2.add_handler(CommandHandler("gold", gold))
+    app2.add_handler(CommandHandler("test", test))
+    app2.add_handler(CommandHandler("market", market_check))
+    app2.add_handler(CommandHandler("signal", signal))
+    app2.run_polling()
