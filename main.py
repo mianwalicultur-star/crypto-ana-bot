@@ -1,198 +1,134 @@
 import os
-import asyncio
 import requests
-import threading
-from telegram import Update
-from telegram.ext import ApplicationBuilder
-from telegram.ext import CommandHandler
-from telegram.ext import ContextTypes
 from flask import Flask
-from datetime import datetime
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 
+# --- APNI ID YAHAN DALO ---
 TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
-CHAT_ID = 5148654366
-NL = chr(10)
+CHAT_ID = "5148654366"
+LIMIT = 6.0
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot ON hai"
+    return "Bot Live Hai - OKX vs Exness 6 Dollar Reversal M5"
 
-def run_flask():
-    p = os.environ.get("PORT", 10000)
-    port = int(p)
-    app.run(host="0.0.0.0", port=port)
-
-def get_price(url):
-    r = requests.get(url, timeout=10)
-    if r.status_code != 200:
-        return None
-    d = r.json()
-    if "price" in d:
-        return float(d["price"])
-    if "items" in d:
-        return float(d["items"][0]["curr"])
-    return None
-
-def get_gold():
-    u1 = "https://api.gold-api.com/price/XAU"
-    p = get_price(u1)
-    if p is not None:
-        return p
-    u2 = "https://data-asg.goldprice.org/db/XAUUSD.json"
-    p = get_price(u2)
-    if p is not None:
-        return p
-    u3 = "https://api.binance.com/api/v3/ticker/price"
-    u3 = u3 + "?symbol=PAXGUSDT"
-    r = requests.get(u3, timeout=10)
-    if r.status_code == 200:
-        return float(r.json()["price"])
-    return None
+prev_data = {"signalUp": False, "signalDown": False, "exness_open": 0}
 
 def get_okx_candle():
-    url = "https://www.okx.com/api/v5/market/candles"
-    url = url + "?instId=XAU-USDT&bar=5m&limit=3"
-    r = requests.get(url, timeout=10)
-    if r.status_code != 200:
-        return None
-    d = r.json()
-    if "data" not in d:
-        return None
-    rows = d["data"]
-    if len(rows) < 2:
-        return None
-    last = rows[1]
-    o = float(last[1])
-    c = float(last[4])
-    if c > o:
-        clr = "GREEN"
+    try:
+        url = "https://www.okx.com/api/v5/market/candles?instId=XAU-USDT-SWAP&bar=5m&limit=2"
+        r = requests.get(url, timeout=10).json()
+        curr = r['data'][0]
+        return float(curr[1]), float(curr[4])  # open, close
+    except:
+        return 0, 0
+
+def get_exness_price():
+    try:
+        url = "https://data-asg.goldprice.org/dbXRates/USD"
+        r = requests.get(url, timeout=10).json()
+        return float(r['items'][0]['currUSD'])
+    except:
+        return 0
+
+def make_signal_text(title="5 MIN AUTO SIGNAL"):
+    okx_open, okx_close = get_okx_candle()
+    exness_close = get_exness_price()
+    exness_open = prev_data["exness_open"] if prev_data["exness_open"] != 0 else exness_close
+
+    if okx_close == 0 or exness_close == 0:
+        return f"{title}\nIshara: WAIT - Rate nahi mil raha"
+
+    diff = okx_close - exness_close
+    signalUp = diff > LIMIT
+    signalDown = diff < -LIMIT
+
+    prevSignalUp = prev_data["signalUp"]
+    prevSignalDown = prev_data["signalDown"]
+    exnessGreen = exness_close > exness_open
+    exnessRed = exness_close < exness_open
+    reverseWin = (prevSignalUp and exnessRed) or (prevSignalDown and exnessGreen)
+
+    ishara = "WAIT"
+    reason = "Faraq 6$ se kam hai, koi signal nahi"
+    if signalUp:
+        ishara = "SELL - 6+ UP 🔻"
+        reason = "OKX upar hai, Exness peeche hai, Reverse neeche aayega"
+    elif signalDown:
+        ishara = "BUY - 6+ DOWN 🔺"
+        reason = "OKX neeche hai, Exness upar hai, Reverse upar aayega"
+
+    if reverseWin:
+        ishara = ishara + " - WIN ✅"
+        reason = reason + " | Agli candle me Reverse ho gaya - WIN"
+
+    prev_data["signalUp"] = signalUp
+    prev_data["signalDown"] = signalDown
+    prev_data["exness_open"] = exness_close
+
+    return f"""{title}
+OKX: {okx_close:.2f}
+Exness: {exness_close:.2f}
+Faraq: {diff:.2f} $
+
+OKX Candle M5:
+Open: {okx_open:.2f}
+Close: {okx_close:.2f}
+
+Exness Candle M5:
+Open: {exness_open:.2f}
+Close: {exness_close:.2f}
+
+Ishara: {ishara}
+Wajah: {reason}"""
+
+# --- SARI COMMANDS ---
+
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Bot Live Hai! OKX vs Exness 6$ Reversal M5 ON hai.\n\nCommands:\n/test - Bot check\n/market - Market khuli ya band\n/gold - Live Gold Rate\n/signal - Abhi ka signal\n\nAuto signal har 5 min me khud aayega.")
+
+async def test_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    okx_open, okx_close = get_okx_candle()
+    ex = get_exness_price()
+    status = "ONLINE ✅" if okx_close > 0 else "OFFLINE ❌"
+    await update.message.reply_text(f"TEST RESULT:\nBot: {status}\nOKX: {okx_close:.2f}\nExness: {ex:.2f}\nStrategy: 6$ Reversal M5\nAuto: Har 5 Min ON hai")
+
+async def market_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    _, okx = get_okx_candle()
+    if okx > 0:
+        await update.message.reply_text(f"Market KHULI Hai ✅\nOKX Gold: {okx:.2f}\nTimeframe: M5")
     else:
-        clr = "RED"
-    return clr, o, c
+        await update.message.reply_text("Market BAND / Rate nahi mil raha ❌\nThodi dair wait karo.")
 
-def market_open():
-    day = datetime.now().weekday()
-    if day == 5 or day == 6:
-        return False
-    return True
+async def gold_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    _, okx = get_okx_candle()
+    ex = get_exness_price()
+    diff = okx - ex
+    await update.message.reply_text(f"GOLD LIVE RATE\nOKX: {okx:.2f}\nExness: {ex:.2f}\nFaraq: {diff:.2f} $\nLimit: 6.0 $")
 
-async def start(update, context):
-    a = "Assalam-o-Alaikum Romi!"
-    b = "Gold Bot ON ho gaya hai."
-    c = "Auto Signal ON hai."
-    d = "Har 5 min baad check karunga."
-    msg = a + NL + b + NL + c + NL + d
-    await update.message.reply_text(msg)
+async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text(make_signal_text("SIGNAL CHECK - 6$ REVERSAL M5"))
 
-async def gold(update, context):
-    okx = get_gold()
-    ex = get_gold()
-    if okx is None or ex is None:
-        m = "Rate nahi mil raha."
-        await update.message.reply_text(m)
-        return
-    a = "Gold Rate:"
-    b = "OKX: " + str(okx)
-    c = "Exness: " + str(ex)
-    d = "Faraq: " + str(round(abs(okx - ex), 2))
-    msg = a + NL + b + NL + c + NL + d
-    await update.message.reply_text(msg)
-
-async def test(update, context):
-    okx = get_gold()
-    ex = get_gold()
-    if market_open():
-        m = "KHULI HAI"
-    else:
-        m = "BAND HAI"
-    f = 0
-    if okx is not None:
-        if ex is not None:
-            f = round(abs(okx - ex), 2)
-    a = "HAN Romi! Kaam kar raha hun!"
-    b = "Market: " + m
-    c = "OKX: " + str(okx)
-    d = "Exness: " + str(ex)
-    e = "Faraq: " + str(f)
-    msg = a + NL + b + NL + c + NL + d + NL + e
-    await update.message.reply_text(msg)
-
-async def market_check(update, context):
-    okx = get_gold()
-    if okx is None:
-        m = "NAHI Romi! Nazar nahi aa rahi."
-        await update.message.reply_text(m)
-        return
-    if market_open():
-        m = "Market KHULI HAI"
-    else:
-        m = "Market BAND HAI"
-    a = "Market Check:"
-    b = "OKX: HAN dikh rahi hai"
-    c = "Rate: " + str(okx)
-    msg = a + NL + NL + m + NL + NL + b + NL + c
-    await update.message.reply_text(msg)
-
-async def signal(update, context):
-    okx = get_gold()
-    ex = get_gold()
-    if okx is None or ex is None:
-        await update.message.reply_text("Rate nahi mila")
-        return
-    faraq = abs(okx - ex)
-    candle = get_okx_candle()
-    if candle is None:
-        clr = "Nahi mili"
-    else:
-        clr = candle[0]
-    a = "SIGNAL CHECK"
-    b = "OKX: " + str(okx)
-    c = "Exness: " + str(ex)
-    d = "Faraq: " + str(round(faraq, 2))
-    e = "Last 5M Candle: " + str(clr)
-    msg = a + NL + b + NL + c + NL + d + NL + NL + e
-    await update.message.reply_text(msg)
-
-async def auto_signal(context):
-    okx = get_gold()
-    ex = get_gold()
-    if okx is None or ex is None:
-        return
-    faraq = abs(okx - ex)
-    candle = get_okx_candle()
-    if candle is None:
-        clr = "Nahi mili"
-        o = "0"
-        c = "0"
-    else:
-        clr = candle[0]
-        o = candle[1]
-        c = candle[2]
-    if clr == "GREEN":
-        trade = "Ishara: BUY"
-    else:
-        trade = "Ishara: SELL"
-    a = "5 MIN AUTO SIGNAL"
-    b = "OKX: " + str(okx)
-    c1 = "Exness: " + str(ex)
-    d = "Faraq: " + str(round(faraq, 2))
-    e = "Last 5M Candle: " + str(clr)
-    f = "Open: " + str(o)
-    g = "Close: " + str(c)
-    h = trade
-    msg = a + NL + b + NL + c1 + NL + d + NL + NL + e + NL + f + NL + g + NL + NL + h
-    await context.bot.send_message(chat_id=CHAT_ID, text=msg)
+async def auto_signal(context: ContextTypes.DEFAULT_TYPE):
+    try:
+        text = make_signal_text("5 MIN AUTO SIGNAL - 6$ REVERSAL")
+        await context.bot.send_message(chat_id=CHAT_ID, text=text)
+    except Exception as e:
+        print(f"Auto Error: {e}")
 
 if __name__ == "__main__":
-    asyncio.set_event_loop(asyncio.new_event_loop())
-    threading.Thread(target=run_flask, daemon=True).start()
-    app2 = ApplicationBuilder().token(TOKEN).build()
-    app2.add_handler(CommandHandler("start", start))
-    app2.add_handler(CommandHandler("gold", gold))
-    app2.add_handler(CommandHandler("test", test))
-    app2.add_handler(CommandHandler("market", market_check))
-    app2.add_handler(CommandHandler("signal", signal))
-    app2.job_queue.run_repeating(auto_signal, interval=300, first=10)
-    app2.run_polling()
+    from threading import Thread
+    Thread(target=lambda: app.run(host="0.0.0.0", port=int(os.environ.get("PORT", 10000)))).start()
+    app_bot = ApplicationBuilder().token(TOKEN).build()
+    app_bot.add_handler(CommandHandler("start", start))
+    app_bot.add_handler(CommandHandler("test", test_cmd))
+    app_bot.add_handler(CommandHandler("market", market_cmd))
+    app_bot.add_handler(CommandHandler("gold", gold_cmd))
+    app_bot.add_handler(CommandHandler("signal", signal_cmd))
+    if app_bot.job_queue:
+        app_bot.job_queue.run_repeating(auto_signal, interval=300, first=10)
+    print("Bot Started - M5 Auto...")
+    app_bot.run_polling()
