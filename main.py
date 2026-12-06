@@ -3,37 +3,25 @@ from datetime import datetime
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-# TOKEN YAHAN NAHI DALNI - SIRF RENDER ME DALNI HAI
 TOKEN = os.getenv("TOKEN")
 
-# ID YAHAN LIKH DI HAI - AB RENDER ME ID DALNE KI ZAROORAT NAHI
+# TUMHARI ID - 920204030
 MY_CHAT_ID = 920204030
 
-# --- Memory me Win / Loss ---
 stats = {"win": 0, "loss": 0, "total": 0, "net": 0.0}
 active_trade = None
 
-# --- M5 SIGNAL LOGIC ---
 def get_signal():
     price = 3792.51
     exness_price = 3792.51
     okx_price = 3803.29
     faraq = round(abs(okx_price - exness_price), 2)
-
     return {
-        "signal": "NO TRADE",
-        "broker": "EXNESS",
-        "timeframe": "M5",
-        "entry": "-",
-        "tp": "-",
-        "sl": "-",
-        "range": "20 pips",
-        "rrr": "3.0",
+        "signal": "NO TRADE", "broker": "EXNESS", "timeframe": "M5",
+        "entry": "-", "tp": "-", "sl": "-", "range": "20 pips", "rrr": "3.0",
         "m5": "NO", "m10": "NO", "m15": "NO",
-        "trend": "No Clear Trend",
-        "rsi": 40, "fvg": "NO", "vol": "Low",
-        "price": price,
-        "balance": 100, "risk": 10, "lot": 0.01,
+        "trend": "No Clear Trend", "rsi": 40, "fvg": "NO", "vol": "Low",
+        "price": price, "balance": 100, "risk": 10, "lot": 0.01,
         "df": "NO", "sp": "NO", "res": "NO", "okx_fvg": "NO",
         "exness_price": exness_price, "okx_price": okx_price, "faraq": faraq,
         "session": "ON", "news": "SAFE",
@@ -104,31 +92,8 @@ async def send_auto_signal(context: ContextTypes.DEFAULT_TYPE):
     await context.bot.send_message(chat_id=MY_CHAT_ID, text=format_signal(s))
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("✅ Bot ON Hai!\nHar 5 Minute me Auto M5 Signal aayega.\n/signal likho to abhi ka bhi mil jayega.")
+    global MY_CHAT_ID
+    MY_CHAT_ID = update.effective_chat.id
+    await update.message.reply_text(f"✅ Bot ON Hai! ID Save Ho Gayi: {MY_CHAT_ID}\nHar 5 Minute me Auto M5 Signal aayega.\n/signal likho to abhi ka bhi mil jayega.")
 
-async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    s = get_signal()
-    await update.message.reply_text(format_signal(s))
-
-async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    total = stats['win'] + stats['loss']
-    winrate = (stats['win']/total*100) if total > 0 else 0
-    await update.message.reply_text(f"📊 STATS - M5\n🏆 WIN: {stats['win']}\n❌ LOSS: {stats['loss']}\n📦 Total: {total}\n🎯 WinRate: {winrate:.1f}%\n💰 Net: ${stats['net']:.2f}")
-
-async def report_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    total = stats['win'] + stats['loss']
-    winrate = (stats['win']/total*100) if total > 0 else 0
-    await update.message.reply_text(f"📋 DAILY REPORT - M5\nDate: {datetime.now().strftime('%d-%m-%Y')}\n🏆 WIN: {stats['win']}\n❌ LOSS: {stats['loss']}\n📦 Total Trades: {total}\n🎯 WinRate: {winrate:.1f}%\n💰 Net P/L: ${stats['net']:.2f}\nActive Trade: {active_trade}")
-
-def main():
-    app = Application.builder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("signal", signal_cmd))
-    app.add_handler(CommandHandler("stats", stats_cmd))
-    app.add_handler(CommandHandler("report", report_cmd))
-    app.job_queue.run_repeating(send_auto_signal, interval=300, first=10)
-    print("Bot Started - Auto M5 Every 5 Min + Manual /signal")
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+async def
