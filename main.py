@@ -3,7 +3,7 @@ from datetime import datetime
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-TOKEN = os.getenv("9276005488:AAF8nzdXnpVXm44KwIHt-GzSkZUGFNjpqCM")
+TOKEN = os.getenv("9276005488:AAFpxZwiiC0WbC8iRCP46-YzV8Gv67sMALw")
 MY_CHAT_ID = int(os.getenv("MY_CHAT_ID", "92020430"))
 
 # --- Memory me Win / Loss ---
