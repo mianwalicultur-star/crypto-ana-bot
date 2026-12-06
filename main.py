@@ -7,6 +7,7 @@ from flask import Flask
 
 TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
 CHAT_ID = 5148654366
+NL = chr(10)
 
 app = Flask(__name__)
 
@@ -59,18 +60,17 @@ def is_market_open():
     return True
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai.\nCommands:\n/gold - Gold Rate\n/test - Bot zinda hai?\n/market - Market nazar aa rahi hai?\n/signal - Signal check karo")
+    msg = "Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai." + NL + "Commands:" + NL + "/gold - Gold Rate" + NL + "/test - Bot zinda hai?" + NL + "/market - Market nazar aa rahi hai?" + NL + "/signal - Signal check karo"
+    await update.message.reply_text(msg)
 
 async def gold(update: Update, context: ContextTypes.DEFAULT_TYPE):
     okx = get_okx_price()
     ex = get_exness_price()
     if okx and ex:
-        await update.message.reply_text(f"Gold Rate:\nOKX: {okx}\nExness: {ex}\nFaraq: {abs(okx-ex):.2f} Dollar")
+        msg = "Gold Rate:" + NL + "OKX: " + str(okx) + NL + "Exness: " + str(ex) + NL + "Faraq: " + str(round(abs(okx-ex), 2)) + " Dollar"
+        await update.message.reply_text(msg)
     else:
         await update.message.reply_text("Rate nahi mil raha, 1 minute baad dobara /gold likho")
 
 async def test(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    okx = get_okx_price()
-    ex = get_exness_price()
-    market = "KHULI HAI" if is_market_open() else "BAND HAI - Aaj Saturday/Sunday hai"
-    await update.message.reply_text(f"HAN Romi! Main kaam kar raha hun!\nMarket: {market}\nOKX: {okx}\nExness: {ex}\nFaraq: {abs((okx
+    ok
