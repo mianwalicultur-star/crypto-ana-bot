@@ -3,26 +3,40 @@ from datetime import datetime
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
+# ======================================================
+# 🔑 TOKEN KAHAN LIKHNA HAI? - YAHAN DHYAN SE PARHO
+# ======================================================
+# TOKEN YAHAN CODE ME MAT LIKHNA - GITHUB PE SAB KO NAZAR AAYEGA
+# TOKEN SIRF RENDER ME LIKHNA HAI:
+# Render -> Environment -> Add Environment Variable
+# Key: TOKEN
+# Value: BotFather wala naya Token yahan paste karo
+# ======================================================
 TOKEN = os.getenv("9276005488:AAFpxZwiiC0WbC8iRCP46-YzV8Gv67sMALw")
-MY_CHAT_ID = int(os.getenv("MY_CHAT_ID", "92020430"))
+
+# ======================================================
+# 👤 MY_CHAT_ID KAHAN LIKHNA HAI?
+# ======================================================
+# YE BHI RENDER ME LIKHNA HAI:
+# Render -> Environment -> Add Environment Variable
+# Key: MY_CHAT_ID
+# Value: 
+# ======================================================
+MY_CHAT_ID = int(os.getenv("920204030", "0"))
 
 # --- Memory me Win / Loss ---
 stats = {"win": 0, "loss": 0, "total": 0, "net": 0.0}
 active_trade = None
 
 # --- M5 SIGNAL LOGIC ---
-# Yahan tumhara purana EXNESS + OKX wala logic aayega
-# Abhi ye tumhare screenshot wala format return kar raha hai
 def get_signal():
-    # TODO: Yahan apna real EXNESS / OKX / RSI / FVG wala logic lagao
-    # Sirf is function ke andar change karna, baaki format same rahega
     price = 3792.51
     exness_price = 3792.51
     okx_price = 3803.29
     faraq = round(abs(okx_price - exness_price), 2)
 
     return {
-        "signal": "NO TRADE",  # BUY / SELL / NO TRADE - M5 ke hisab se
+        "signal": "NO TRADE",
         "broker": "EXNESS",
         "timeframe": "M5",
         "entry": "-",
@@ -71,7 +85,6 @@ def check_result(current_price):
     if not active_trade:
         return None
     t = active_trade
-    # RRR 3.0 - Risk $10, Reward $30
     if t["type"] == "BUY":
         if current_price >= t["tp"]:
             stats["win"] += 1; stats["total"] += 1; stats["net"] += 30.0
@@ -92,32 +105,23 @@ def check_result(current_price):
             return "LOSS ❌ -$10"
     return None
 
-# --- 1. AUTO: Har 5 Minute Khud Bheje Ga ---
 async def send_auto_signal(context: ContextTypes.DEFAULT_TYPE):
     global active_trade
     s = get_signal()
-
-    # Pehle purane trade ka result check karo
     result = check_result(float(s['price']))
     if result:
         await context.bot.send_message(chat_id=MY_CHAT_ID, text=f"📢 Trade Close: {result}\n🏆 WIN {stats['win']} - LOSS {stats['loss']} | Net: ${stats['net']:.2f}")
-
-    # Naya trade save karo agar BUY/SELL hai
     if s['signal'] in ["BUY", "SELL"] and active_trade is None:
         try:
             active_trade = {"type": s['signal'], "entry": float(s['entry']), "tp": float(s['tp']), "sl": float(s['sl'])}
         except:
             pass
-
-    # Har 5 minute me yehi M5 signal bhejo
     await context.bot.send_message(chat_id=MY_CHAT_ID, text=format_signal(s))
 
-# --- 2. MANUAL: Pochne Pe Bhi Dega ---
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✅ Bot ON Hai!\nHar 5 Minute me Auto M5 Signal aayega.\n/signal likho to abhi ka bhi mil jayega.")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    # Yehi wala M5 signal, pochne pe foran
     s = get_signal()
     await update.message.reply_text(format_signal(s))
 
@@ -137,10 +141,7 @@ def main():
     app.add_handler(CommandHandler("signal", signal_cmd))
     app.add_handler(CommandHandler("stats", stats_cmd))
     app.add_handler(CommandHandler("report", report_cmd))
-
-    # HAR 5 MINUTE AUTO M5 SIGNAL - 300 SECONDS
     app.job_queue.run_repeating(send_auto_signal, interval=300, first=10)
-
     print("Bot Started - Auto M5 Every 5 Min + Manual /signal")
     app.run_polling()
 
