@@ -9,7 +9,10 @@ from telegram.ext import ContextTypes
 from flask import Flask
 from datetime import datetime
 
-TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
+TOKEN = "Flask
+requests
+pyTelegramBotAPI9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
+CHAT_ID = 5148654366
 NL = chr(10)
 
 app = Flask(__name__)
@@ -50,6 +53,27 @@ def get_gold():
         return float(r.json()["price"])
     return None
 
+def get_okx_candle():
+    url = "https://www.okx.com/api/v5/market/candles"
+    url = url + "?instId=XAU-USDT&bar=5m&limit=3"
+    r = requests.get(url, timeout=10)
+    if r.status_code != 200:
+        return None
+    d = r.json()
+    if "data" not in d:
+        return None
+    rows = d["data"]
+    if len(rows) < 2:
+        return None
+    last = rows[1]
+    o = float(last[1])
+    c = float(last[4])
+    if c > o:
+        clr = "GREEN"
+    else:
+        clr = "RED"
+    return clr, o, c
+
 def market_open():
     day = datetime.now().weekday()
     if day == 5 or day == 6:
@@ -59,12 +83,9 @@ def market_open():
 async def start(update, context):
     a = "Assalam-o-Alaikum Romi!"
     b = "Gold Bot ON ho gaya hai."
-    c = "Commands:"
-    d = "/gold - Gold Rate"
-    e = "/test - Bot zinda hai?"
-    f = "/market - Market check"
-    g = "/signal - Signal check"
-    msg = a + NL + b + NL + c + NL + d + NL + e + NL + f + NL + g
+    c = "Auto Signal ON hai."
+    d = "Har 5 min baad check karunga."
+    msg = a + NL + b + NL + c + NL + d
     await update.message.reply_text(msg)
 
 async def gold(update, context):
@@ -76,74 +97,4 @@ async def gold(update, context):
         return
     a = "Gold Rate:"
     b = "OKX: " + str(okx)
-    c = "Exness: " + str(ex)
-    d = "Faraq: " + str(round(abs(okx - ex), 2))
-    msg = a + NL + b + NL + c + NL + d
-    await update.message.reply_text(msg)
-
-async def test(update, context):
-    okx = get_gold()
-    ex = get_gold()
-    if market_open():
-        m = "KHULI HAI"
-    else:
-        m = "BAND HAI"
-    f = 0
-    if okx is not None:
-        if ex is not None:
-            f = round(abs(okx - ex), 2)
-    a = "HAN Romi! Kaam kar raha hun!"
-    b = "Market: " + m
-    c = "OKX: " + str(okx)
-    d = "Exness: " + str(ex)
-    e = "Faraq: " + str(f)
-    msg = a + NL + b + NL + c + NL + d + NL + e
-    await update.message.reply_text(msg)
-
-async def market_check(update, context):
-    okx = get_gold()
-    if okx is None:
-        m = "NAHI Romi! Nazar nahi aa rahi."
-        await update.message.reply_text(m)
-        return
-    if market_open():
-        m = "Market KHULI HAI"
-    else:
-        m = "Market BAND HAI"
-    a = "Market Check:"
-    b = "OKX: HAN dikh rahi hai"
-    c = "Rate: " + str(okx)
-    msg = a + NL + NL + m + NL + NL + b + NL + c
-    await update.message.reply_text(msg)
-
-async def signal(update, context):
-    okx = get_gold()
-    ex = get_gold()
-    if okx is None or ex is None:
-        await update.message.reply_text("Rate nahi mila")
-        return
-    faraq = abs(okx - ex)
-    if faraq >= 5:
-        a = "SIGNAL AA GAYA!"
-        b = "OKX: " + str(okx)
-        c = "Exness: " + str(ex)
-        d = "Faraq: " + str(round(faraq, 2))
-        e = "OKX se BUY karo"
-        msg = a + NL + b + NL + c + NL + d + NL + e
-        await update.message.reply_text(msg)
-    else:
-        a = "Abhi koi Signal nahi."
-        b = "Faraq sirf " + str(round(faraq, 2))
-        msg = a + NL + b
-        await update.message.reply_text(msg)
-
-if __name__ == "__main__":
-    asyncio.set_event_loop(asyncio.new_event_loop())
-    threading.Thread(target=run_flask, daemon=True).start()
-    app2 = ApplicationBuilder().token(TOKEN).build()
-    app2.add_handler(CommandHandler("start", start))
-    app2.add_handler(CommandHandler("gold", gold))
-    app2.add_handler(CommandHandler("test", test))
-    app2.add_handler(CommandHandler("market", market_check))
-    app2.add_handler(CommandHandler("signal", signal))
-    app2.run_polling()
+    c = "Exness:
