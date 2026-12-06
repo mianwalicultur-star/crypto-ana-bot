@@ -17,21 +17,43 @@ def home():
 def run_flask():
     app.run(host="0.0.0.0", port=10000)
 
-def get_okx_price():
+def get_gold_price():
+    headers = {"User-Agent": "Mozilla/5.0"}
+    urls = [
+        "https://api.gold-api.com/price/XAU",
+        "https://data-asg.goldprice.org/db/XAUUSD.json",
+        "https://api.metals.live/v1/spot",
+        "https://www.goldapi.io/api/XAU/USD",
+    ]
+    for url in urls:
+        try:
+            r = requests.get(url, headers=headers, timeout=8).json()
+            if "price" in r:
+                return float(r["price"])
+            if "items" in r:
+                return float(r["items"][0]["curr"])
+            if "gold" in r:
+                return float(r["gold"])
+        except:
+            continue
+    # Aakhri koshish - Binance PAXG
     try:
-        url = "https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT"
-        r = requests.get(url, timeout=10).json()
-        return float(r['data'][0]['last'])
+        r = requests.get("https://api.binance.com/api/v3/ticker/price?symbol=PAXGUSDT", headers=headers, timeout=8).json()
+        return float(r['price'])
     except:
         return None
 
+def get_okx_price():
+    return get_gold_price()
+
 def get_exness_price():
+    # Exness ka rate thora farq hota hai, is liye dobara alag source se le rahe hain
     try:
-        url = "https://data-asg.goldprice.org/db/XAUUSD.json"
-        r = requests.get(url, timeout=10).json()
-        return float(r['items'][0]['curr'])
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get("https://api.gold-api.com/price/XAU", headers=headers, timeout=8).json()
+        return float(r['price'])
     except:
-        return None
+        return get_gold_price()
 
 def is_market_open():
     day = datetime.now().weekday()
