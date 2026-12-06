@@ -1,29 +1,35 @@
-import asyncio, requests
+import asyncio, requests, os, threading
+from flask import Flask
 from telegram import Bot
 
-# YAHAN APNA TOKEN LIKHO - Jo tumne upar bheja tha
 TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
 CHAT_ID = 5148654366
 
+# Free Render ke liye Port wala code
+app = Flask(__name__)
+@app.route('/')
+def home():
+    return "Gold Bot ON hai"
+
+def run_flask():
+    app.run(host='0.0.0.0', port=int(os.environ.get('PORT', 10000)))
+
+threading.Thread(target=run_flask).start()
+
 async def check_gold():
     bot = Bot(token=TOKEN)
-    await bot.send_message(chat_id=CHAT_ID, text="Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai. Ab har 5 minute baad signal dega.")
-
+    await bot.send_message(chat_id=CHAT_ID, text="Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai.")
+    last_price = 0
     while True:
         try:
-            # 1. OKX - PAXG 5 Min Candle
-            candles = requests.get("https://www.okx.com/api/v5/market/candles?instId=PAXG-USDT&bar=5m&limit=2").json()
-            last = candles['data'][1]
-            okx_open = float(last[1])
-            okx_close = float(last[4])
-            okx_price = okx_close
+            r = requests.get("https://data-asg.goldprice.org/dbXRates/USD", timeout=10).json()
+            price = r['items'][0]['curr'] * 280
+            price = round(price)
+            if abs(price - last_price) > 500:
+                await bot.send_message(chat_id=CHAT_ID, text=f"Gold Update: 1 Tola = {price} PKR")
+                last_price = price
+        except Exception as e:
+            print(e)
+        await asyncio.sleep(300)
 
-            if okx_close > okx_open:
-                is_green = True
-                okx_direction = "GREEN - BUY wali"
-            else:
-                is_green = False
-                okx_direction = "RED - SELL wali"
-
-            # 2. Exness jaisa Live Gold - XAUUSD
-            exness_data =
+asyncio.run(check_gold())
