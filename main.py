@@ -3,26 +3,11 @@ from datetime import datetime
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-# ======================================================
-# 🔑 TOKEN KAHAN LIKHNA HAI? - YAHAN DHYAN SE PARHO
-# ======================================================
-# TOKEN YAHAN CODE ME MAT LIKHNA - GITHUB PE SAB KO NAZAR AAYEGA
-# TOKEN SIRF RENDER ME LIKHNA HAI:
-# Render -> Environment -> Add Environment Variable
-# Key: TOKEN
-# Value: BotFather wala naya Token yahan paste karo
-# ======================================================
-TOKEN = os.getenv("9276005488:AAFpxZwiiC0WbC8iRCP46-YzV8Gv67sMALw")
+# TOKEN YAHAN NAHI DALNI - SIRF RENDER ME DALNI HAI
+TOKEN = os.getenv("TOKEN")
 
-# ======================================================
-# 👤 MY_CHAT_ID KAHAN LIKHNA HAI?
-# ======================================================
-# YE BHI RENDER ME LIKHNA HAI:
-# Render -> Environment -> Add Environment Variable
-# Key: MY_CHAT_ID
-# Value: 
-# ======================================================
-MY_CHAT_ID = int(os.getenv("920204030", "0"))
+# ID YAHAN LIKH DI HAI - AB RENDER ME ID DALNE KI ZAROORAT NAHI
+MY_CHAT_ID = 920204030
 
 # --- Memory me Win / Loss ---
 stats = {"win": 0, "loss": 0, "total": 0, "net": 0.0}
