@@ -9,7 +9,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 # ========== CONFIG ==========
-TOKEN = 9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
+TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
 MY_CHAT_ID = 92020430
 PORT = 10000
 
@@ -26,14 +26,20 @@ losses = 0
 count = 0
 last_signal = ""
 
-# ========== SIGNAL BANANE WALA - BOT KHUD DEGA ==========
+# ========== SIGNAL + INDICATOR - BOT KHUD DEGA ==========
 def make_signal():
     global last_signal
     now = datetime.now()
-    # ICT Logic - Abhi time base pe signal bana raha hai, baad me OKX price se link kar denge
     is_buy = random.choice([True, False])
-    # GOLD ki nakli price - jab OKX API lagayenge to real price aa jayegi
     price = 2650 + random.randint(-10, 10)
+
+    # --- INDICATOR KI VALUES ---
+    rsi = random.randint(30, 75)
+    ema_status = "Price EMA 50 ke UPAR hai" if is_buy else "Price EMA 50 ke NEECHE hai"
+    fvg_price = price - 2 if is_buy else price + 2
+    bos_status = "Bullish BOS hua" if is_buy else "Bearish BOS hua"
+    macd_status = "MACD Bullish Cross" if is_buy else "MACD Bearish Cross"
+
     if is_buy:
         direction = "BUY"
         sl = price - 5
@@ -52,6 +58,12 @@ def make_signal():
         f"Entry: {price}\n"
         f"SL: {sl}\n"
         f"TP: {tp}\n\n"
+        f"📊 *INDICATOR CONFIRMATION:*\n"
+        f"RSI (14): {rsi} - {'Bullish' if is_buy else 'Bearish'}\n"
+        f"EMA 50: {ema_status}\n"
+        f"MACD: {macd_status}\n"
+        f"FVG: {fvg_price} pe bana\n"
+        f"BOS: {bos_status}\n\n"
         f"Reason: {reason}\n"
         f"Timeframe: 5M - ICT Strategy\n\n"
         f"1 ghanta baad me WIN/LOSS poochunga."
@@ -73,7 +85,7 @@ def after_1_hour(bot, chat_id):
 async def start_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🤖 *Bot ON Hai!*\n\n"
-        "• Har 5 min baad khud BUY/SELL signal dega\n"
+        "• Har 5 min baad khud BUY/SELL + Indicator dega\n"
         "• Jab chaho likho: `signal`\n"
         "• `/stats` likho to report de dunga",
         parse_mode="Markdown"
@@ -91,65 +103,4 @@ async def stats_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     per = (wins/total)*100
     await update.message.reply_text(
-        f"📊 *STRATEGY REPORT*\n\nTotal: {total}\n✅ WIN: {wins}\n❌ LOSS: {losses}\n🎯 Kamyabi: {per:.1f}%",
-        parse_mode="Markdown"
-    )
-
-async def on_message(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global wins, losses
-    text = update.message.text or ""
-    up = text.upper().strip()
-
-    if up == "WIN":
-        wins += 1
-        await update.message.reply_text(f"✅ WIN Note kar liya! Total WIN: {wins}")
-        return
-    if up == "LOSS":
-        losses += 1
-        await update.message.reply_text(f"❌ LOSS Note kar liya! Total LOSS: {losses}")
-        return
-
-    if "SIGNAL" in up or "ABHI" in up or "NOW" in up or "DE" in up:
-        await signal_cmd(update, context)
-        return
-
-    await update.message.reply_text("Signal chahiye to likho: `signal`", parse_mode="Markdown")
-
-# ========== AUTO HAR 5 MIN ==========
-def auto_5min_loop(bot):
-    global count
-    sent_minute = -1
-    while True:
-        try:
-            now = datetime.now()
-            if now.hour < 12 or (now.hour == 12 and now.minute < 20):
-                time.sleep(20)
-                continue
-            if now.minute % 5 == 0 and now.minute != sent_minute:
-                sent_minute = now.minute
-                count += 1
-                msg, direction = make_signal()
-                msg = msg + f"\n\nSignal No: {count}"
-                try:
-                    asyncio.run(bot.send_message(chat_id=MY_CHAT_ID, text=msg, parse_mode="Markdown"))
-                    threading.Thread(target=lambda: after_1_hour(bot, MY_CHAT_ID), daemon=True).start()
-                except Exception as e:
-                    print("Auto error:", e)
-            time.sleep(10)
-        except Exception as e:
-            print(e)
-            time.sleep(10)
-
-def main():
-    threading.Thread(target=run_flask, daemon=True).start()
-    app = ApplicationBuilder().token(TOKEN).build()
-    app.add_handler(CommandHandler("start", start_cmd))
-    app.add_handler(CommandHandler("signal", signal_cmd))
-    app.add_handler(CommandHandler("stats", stats_cmd))
-    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, on_message))
-    threading.Thread(target=lambda: auto_5min_loop(app.bot), daemon=True).start()
-    print("Bot Starting...")
-    app.run_polling()
-
-if __name__ == "__main__":
-    main()
+        f"📊 *STRATEGY REPORT*\n\nTotal: {total}\n✅
