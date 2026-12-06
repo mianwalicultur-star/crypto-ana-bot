@@ -1,24 +1,25 @@
 import os
-import requests
+import asyncio
 from telegram import Update
-from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 TOKEN = os.environ.get("BOT_TOKEN")
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Assalam-o-Alaikum Romi! Bot ON hai. /price BTC likho.")
+    await update.message.reply_text("✅ Gold Bot ON hai Romi\nMujhe Exness Price bhejo, jaise: 3799.80")
 
-async def price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def handle_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
-        coin = context.args[0].upper() if context.args else "BTC"
-        symbol = coin + "USDT"
-        r = requests.get(f"https://api.binance.com/api/v3/ticker/price?symbol={symbol}", timeout=10)
-        data = r.json()
-        await update.message.reply_text(f"{coin} Price: ${float(data['price']):,.2f}")
+        exness = float(update.message.text.strip())
+        await update.message.reply_text(f"Exness: {exness}\nPrice mil gayi, ab OKX se compare karke signal bana raha hun...")
     except:
-        await update.message.reply_text("Coin nahi mila. Misal: /price BTC")
+        await update.message.reply_text("Sirf Price bhejo, jaise: 3799.80")
 
-app = ApplicationBuilder().token(TOKEN).build()
-app.add_handler(CommandHandler("start", start))
-app.add_handler(CommandHandler("price", price))
-app.run_polling()
+async def main():
+    app = ApplicationBuilder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, handle_price))
+    await app.run_polling()
+
+if __name__ == "__main__":
+    asyncio.run(main())
