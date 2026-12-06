@@ -8,7 +8,7 @@ from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-TOKEN = os.environ.get("TOKEN", "9276005488:AAE-XXcHQmxiikl0fZitBhxltPf--EGsWPY")
+TOKEN = os.environ.get("TOKEN", "9276005488:AAF8nzdXnpVXm44KwIHt-GzSkZUGFNjpqCM")
 MY_CHAT_ID = int(os.environ.get("CHAT_ID", "92020430"))
 PORT = 10000
 LOT_SIZE = 0.01
