@@ -1,43 +1,78 @@
-import asyncio
 import requests
-import os
 import threading
+import time
+from datetime import datetime
+import telebot
 from flask import Flask
-from telegram import Bot
 
-# --- YAHAN APNA NAYA TOKEN LIKHNA HAI ---
+# --- YAHAN APNA TOKEN DALO ---
 TOKEN = "9276005488:AAEtWZ1naahvjT1QvAOjf29s12rFellOqSA"
-CHAT_ID = 5148654366
+CHAT_ID = "5148654366"
 
-# --- FREE RENDER KE LIYE PORT ---
+bot = telebot.TeleBot(TOKEN)
 app = Flask(__name__)
 
 @app.route('/')
 def home():
     return "Gold Bot ON hai"
 
-def run_flask():
-    port = int(os.environ.get('PORT', 10000))
-    app.run(host='0.0.0.0', port=port)
+def get_okx_price():
+    try:
+        url = "https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT"
+        r = requests.get(url, timeout=10).json()
+        return float(r['data'][0]['last'])
+    except:
+        return None
 
-threading.Thread(target=run_flask, daemon=True).start()
+def get_exness_price():
+    try:
+        url = "https://data-asg.goldprice.org/db/XAUUSD.json"
+        r = requests.get(url, timeout=10).json()
+        return float(r['items'][0]['curr'])
+    except:
+        return None
 
-# --- GOLD BOT ---
-async def check_gold():
-    bot = Bot(token=TOKEN)
-    await bot.send_message(chat_id=CHAT_ID, text="Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai. Free wala chal raha hai.")
-    last_price = 0
-    while True:
-        try:
-            r = requests.get("https://data-asg.goldprice.org/dbXRates/USD", timeout=10).json()
-            price_usd = r['items'][0]['curr']
-            price_pkr = round(price_usd * 280)
-            if abs(price_pkr - last_price) > 500:
-                await bot.send_message(chat_id=CHAT_ID, text=f"Gold Update: 1 Tola = {price_pkr} PKR")
-                last_price = price_pkr
-        except Exception as e:
-            print("Error:", e)
-        await asyncio.sleep(300)
+def is_market_open():
+    day = datetime.now().weekday()
+    if day == 5 or day == 6:
+        return False
+    return True
 
-if __name__ == "__main__":
-    asyncio.run(check_gold())
+@bot.message_handler(commands=['start'])
+def start(msg):
+    bot.reply_to(msg, "Assalam-o-Alaikum Romi! Gold Bot ON ho gaya hai.\nCommands:\n/gold - Gold Rate\n/test - Bot zinda hai?\n/market - Market nazar aa rahi hai?\n/signal - Signal check karo")
+
+@bot.message_handler(commands=['gold'])
+def gold(msg):
+    okx = get_okx_price()
+    ex = get_exness_price()
+    if okx and ex:
+        bot.reply_to(msg, f"Gold Rate:\nOKX: {okx}\nExness: {ex}\nFaraq: {abs(okx-ex):.2f} Dollar")
+    else:
+        bot.reply_to(msg, "Rate nahi mil raha, 1 minute baad dobara /gold likho")
+
+@bot.message_handler(commands=['test'])
+def test(msg):
+    okx = get_okx_price()
+    ex = get_exness_price()
+    market = "KHULI HAI" if is_market_open() else "BAND HAI - Aaj Saturday/Sunday hai"
+    bot.reply_to(msg, f"HAN Romi! Main kaam kar raha hun!\nMarket: {market}\nOKX: {okx}\nExness: {ex}\nFaraq: {abs((okx or 0)-(ex or 0)):.2f}")
+
+@bot.message_handler(commands=['market'])
+def market_check(msg):
+    okx = get_okx_price()
+    ex = get_exness_price()
+
+    if okx is None and ex is None:
+        bot.reply_to(msg, "NAHI Romi! Mujhe market NAZAR NAHI aa rahi.\nInternet ya API ka masla hai.")
+        return
+
+    if okx is None:
+        okx_text = "NAHI dikh rahi"
+    else:
+        okx_text = f"HAN dikh rahi hai - Rate: {okx}"
+
+    if ex is None:
+        ex_text = "NAHI dikh rahi"
+    else:
+        ex_text = f
