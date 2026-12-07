@@ -4,11 +4,9 @@ from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 import yfinance as yf
 import pandas as pd
-import numpy as np
 
 TOKEN = os.getenv("TOKEN")
 
-# --- REAL PAIRS - SIRF ASLI MARKET ---
 YAHOO_MAP = {
     "XAUUSD": "GC=F", "XAGUSD": "SI=F",
     "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X",
@@ -20,7 +18,6 @@ YAHOO_MAP = {
     "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD",
 }
 
-# --- OTC PAIRS - SIRF OTC, ALAG LIST ---
 OTC_MAP = {
     "EURUSD-OTC": "EURUSD=X",
     "GBPUSD-OTC": "GBPUSD=X",
@@ -41,8 +38,6 @@ OTC_MAP = {
 PAIRS = list(YAHOO_MAP.keys())
 OTC_PAIRS = list(OTC_MAP.keys())
 EXPIRY_MIN = 5
-
-# Winrate ALAG ALAG
 wins_real = 0
 losses_real = 0
 wins_otc = 0
@@ -55,13 +50,42 @@ def get_rsi(close, period=14):
     rs = gain / loss
     return 100 - (100 / (1 + rs))
 
-def get_ict_signal(pair):
+def detect_pattern(df):
+    try:
+        o = df['Open']
+        h = df['High']
+        l = df['Low']
+        c = df['Close']
+        o1 = float(o.iloc[-2])
+        c1 = float(c.iloc[-2])
+        o2 = float(o.iloc[-1])
+        c2 = float(c.iloc[-1])
+        h2 = float(h.iloc[-1])
+        l2 = float(l.iloc[-1])
+        body2 = abs(c2 - o2)
+        rng2 = h2 - l2
+        if rng2 <= 0:
+            rng2 = 0.001
+        up_wick = h2 - max(o2, c2)
+        low_wick = min(o2, c2) - l2
+        if c1 < o1 and c2 > o2 and o2 <= c1 and c2 >= o1:
+            return "Bullish Engulfing", "BUY", 25
+        if c1 > o1 and c2 < o2 and o2 >= c1 and c2 <= o1:
+            return "Bearish Engulfing", "SELL", 25
+        if low_wick > body2 * 2 and up_wick < body2 * 0.5 and c2 > o2:
+            return "Hammer Pin Bar", "BUY", 20
+        if up_wick > body2 * 2 and low_wick < body2 * 0.5 and c2 < o2:
+            return "Shooting Star", "SELL", 20
+        if body2 < rng2 * 0.1:
+            return "Doji", None, 10
+        return "No Pattern", None, 0
+    except:
+        return "No Pattern", None, 0
+
+def get_signal(pair):
     try:
         is_otc = pair in OTC_MAP
-        if is_otc:
-            symbol = OTC_MAP[pair]
-        else:
-            symbol = YAHOO_MAP.get(pair, pair)
+        symbol = OTC_MAP[pair] if is_otc else YAHOO_MAP.get(pair, pair)
         df = yf.download(symbol, period="2d", interval="5m", progress=False, auto_adjust=True)
         if df.empty or len(df) < 50:
             return None
@@ -77,86 +101,88 @@ def get_ict_signal(pair):
         support = float(lookback['Low'].min())
         resistance = float(lookback['High'].max())
         atr = float((high - low).rolling(14).mean().iloc[-1])
-        near_support = abs(price - support) <= atr * 0.6
-        near_resistance = abs(price - resistance) <= atr * 0.6
-
+        near_sup = abs(price - support) <= atr * 0.6
+        near_res = abs(price - resistance) <= atr * 0.6
         bull_fvg = False
         bear_fvg = False
         for i in range(len(df)-10, len(df)-2):
-            c1_high = float(high.iloc[i])
-            c1_low = float(low.iloc[i])
-            c3_high = float(high.iloc[i+2])
-            c3_low = float(low.iloc[i+2])
-            if c1_high < c3_low and c1_high <= price <= c3_low:
+            c1h = float(high.iloc[i])
+            c1l = float(low.iloc[i])
+            c3h = float(high.iloc[i+2])
+            c3l = float(low.iloc[i+2])
+            if c1h < c3l and c1h <= price <= c3l:
                 bull_fvg = True
-            if c1_low > c3_high and c3_high <= price <= c1_low:
+            if c1l > c3h and c3h <= price <= c1l:
                 bear_fvg = True
-
         prev_high = float(high.iloc[-6:-1].max())
         prev_low = float(low.iloc[-6:-1].min())
         bos_up = price > prev_high
         bos_down = price < prev_low
         sweep_bull = float(low.iloc[-2]) < support and price > support
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
-
-        bull_score = 50
-        bear_score = 50
+        pattern, pat_side, pat_score = detect_pattern(df)
+        bull = 50
+        bear = 50
         reasons = []
+        if pat_side == "BUY":
+            bull += pat_score
+            reasons.append(pattern)
+        if pat_side == "SELL":
+            bear += pat_score
+            reasons.append(pattern)
         if bull_fvg:
-            bull_score += 20
-            reasons.append("Bullish FVG")
+            bull += 20
+            reasons.append("Bull FVG")
         if bear_fvg:
-            bear_score += 20
-            reasons.append("Bearish FVG")
-        if near_support:
-            bull_score += 20
+            bear += 20
+            reasons.append("Bear FVG")
+        if near_sup:
+            bull += 20
             reasons.append("At Support")
-        if near_resistance:
-            bear_score += 20
+        if near_res:
+            bear += 20
             reasons.append("At Resistance")
         if bos_up:
-            bull_score += 15
+            bull += 15
             reasons.append("BOS UP")
         if bos_down:
-            bear_score += 15
+            bear += 15
             reasons.append("BOS DOWN")
         if sweep_bull:
-            bull_score += 15
+            bull += 15
             reasons.append("Sweep UP")
         if sweep_bear:
-            bear_score += 15
+            bear += 15
             reasons.append("Sweep DOWN")
         if rsi < 35:
-            bull_score += 10
-        elif rsi > 65:
-            bear_score += 10
+            bull += 10
+        if rsi > 65:
+            bear += 10
         if price > ema20:
-            bull_score += 5
+            bull += 5
         else:
-            bear_score += 5
-
-        if bull_score >= 80 and bull_score > bear_score:
+            bear += 5
+        if bull >= 80 and bull > bear:
             side = "BUY"
-            conf = min(95, bull_score)
-            status = "🔥 STRONG ICT"
-        elif bear_score >= 80 and bear_score > bull_score:
+            conf = min(95, bull)
+            status = "STRONG"
+        elif bear >= 80 and bear > bull:
             side = "SELL"
-            conf = min(95, bear_score)
-            status = "🔥 STRONG ICT"
-        elif bull_score >= 65 and bull_score > bear_score:
+            conf = min(95, bear)
+            status = "STRONG"
+        elif bull >= 65 and bull > bear:
             side = "BUY"
-            conf = bull_score
-            status = "⚡ MEDIUM ICT"
-        elif bear_score >= 65 and bear_score > bull_score:
+            conf = bull
+            status = "MEDIUM"
+        elif bear >= 65 and bear > bull:
             side = "SELL"
-            conf = bear_score
-            status = "⚡ MEDIUM ICT"
+            conf = bear
+            status = "MEDIUM"
         else:
             side = "WAIT"
             conf = 55
-            status = "⏳ WAIT"
-
-        ict_reason = " + ".join(reasons) if reasons else "No ICT Setup"
+            status = "WAIT"
+        reason = " + ".join(reasons) if reasons else "No Setup"
         if side == "BUY":
             sl = support
             tp = resistance
@@ -166,158 +192,196 @@ def get_ict_signal(pair):
         else:
             sl = price
             tp = price
-
-        return {"pair": pair, "side": side, "conf": int(conf), "status": status, "price": price, "rsi": round(rsi,1), "reason": ict_reason, "support": support, "resistance": resistance, "sl": sl, "tp": tp, "fvg": "Bull FVG" if bull_fvg else ("Bear FVG" if bear_fvg else "No FVG"), "is_otc": is_otc}
+        return {
+            "pair": pair, "side": side, "conf": int(conf),
+            "status": status, "price": price, "rsi": round(rsi, 1),
+            "reason": reason, "support": support, "resistance": resistance,
+            "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc
+        }
     except Exception as e:
-        print(f"Error {pair}: {e}")
+        print("Error", pair, e)
         return None
 
-async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🤖 *ROMI PRO ICT BOT ON 🔥*\n\n✅ REAL alag, OTC alag\n✅ ICT - FVG + Support/Res + BOS + Sweep\n✅ Timeframe: M5\n\n*REAL Commands:*\n/all - Sirf Real Pairs\n/signal XAUUSD - Real Detail\n/winrate - Real Win Rate\n\n*OTC Commands:*\n/otc - Sirf OTC Pairs\n/signal EURUSD-OTC - OTC Detail\n/winrateotc - OTC Win Rate", parse_mode="Markdown")
+async def start(update, context):
+    txt = "BOT ON\n\n/all - Real\n/otc - OTC\n/signal XAUUSD\n/signal EURUSD-OTC\n/winrate - Real\n/winrateotc - OTC"
+    await update.message.reply_text(txt)
 
-# ===== REAL WALA HISSA - SIRF REAL =====
-async def all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("📊 REAL Scan ho raha hai... 15 sec wait karo")
-    msg = "📊 *LIVE SCAN - REAL ONLY | M5*\n\n"
-    signals_data = []
+async def all_cmd(update, context):
+    await update.message.reply_text("REAL Scan ho raha hai...")
+    msg = "REAL SCAN M5\n\n"
+    sigs = []
     for p in PAIRS:
-        d = get_ict_signal(p)
+        d = get_signal(p)
         if not d:
-            msg += f"{p} - Data nahi mila ⏳\n"
+            msg += p + " - No Data\n"
             continue
-        msg += f"{p} - {d['side']} | {d['conf']}% {d['status']} | RSI {d['rsi']} | Entry {d['price']:.2f}\n"
-        if d['side'] != "WAIT":
-            signals_data.append(d)
-    msg += "\n⚠️ Sirf 80%+ STRONG ICT waly pe trade lo\n⏳ 5 Min baad REAL Result bhejunga."
-    await update.message.reply_text(msg, parse_mode="Markdown")
-    if signals_data and context.job_queue:
-        context.job_queue.run_once(check_real_results_job, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data={"signals": signals_data})
+        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
+        if d["side"] != "WAIT":
+            sigs.append(d)
+    msg += "\nSirf 80%+ STRONG pe trade lo"
+    await update.message.reply_text(msg)
+    if sigs and context.job_queue:
+        context.job_queue.run_once(check_real_results, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data={"signals": sigs})
 
-# ===== OTC WALA HISSA - SIRF OTC =====
-async def otc_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("📊 OTC Scan ho raha hai... 15 sec wait karo")
-    msg = "📊 *LIVE SCAN - OTC ONLY | M5*\n⚠️ OTC = Proxy Price (Real Pair se)\n\n"
-    signals_data = []
+async def otc_cmd(update, context):
+    await update.message.reply_text("OTC Scan ho raha hai...")
+    msg = "OTC SCAN M5\nProxy Price\n\n"
+    sigs = []
     for p in OTC_PAIRS:
-        d = get_ict_signal(p)
+        d = get_signal(p)
         if not d:
-            msg += f"{p} - Data nahi mila ⏳\n"
+            msg += p + " - No Data\n"
             continue
-        msg += f"{p} - {d['side']} | {d['conf']}% {d['status']} | RSI {d['rsi']} | Entry {d['price']:.2f}\n"
-        if d['side'] != "WAIT":
-            signals_data.append(d)
-    msg += "\n⚠️ Sirf 80%+ STRONG ICT waly pe trade lo\n⏳ 5 Min baad OTC Result bhejunga."
-    await update.message.reply_text(msg, parse_mode="Markdown")
-    if signals_data and context.job_queue:
-        context.job_queue.run_once(check_otc_results_job, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data={"signals": signals_data})
+        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
+        if d["side"] != "WAIT":
+            sigs.append(d)
+    msg += "\nSirf 80%+ STRONG pe trade lo"
+    await update.message.reply_text(msg)
+    if sigs and context.job_queue:
+        context.job_queue.run_once(check_otc_results, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data={"signals": sigs})
 
-async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def signal_cmd(update, context):
     if not context.args:
-        await update.message.reply_text("Likho: /signal XAUUSD ya /signal EURUSD-OTC")
+        await update.message.reply_text("Likho: /signal XAUUSD")
         return
     pair = context.args[0].upper()
-    d = get_ict_signal(pair)
+    d = get_signal(pair)
     if not d:
-        await update.message.reply_text("Data nahi mila, 1 min baad dobara try karo")
+        await update.message.reply_text("Data nahi mila")
         return
-    if d['is_otc']:
-        title = f"📈 *{pair} OTC DETAIL*"
-        tag = "OTC - Proxy Price"
-        job_func = check_otc_result_job
-    else:
-        title = f"📈 *{pair} REAL DETAIL*"
-        tag = "REAL Market"
-        job_func = check_real_result_job
-    msg = f"{title}\n({tag})\n\nSide: {d['side']}\nConfidence: {d['conf']}% {d['status']}\nRSI: {d['rsi']}\nEntry: {d['price']:.2f}\nSL: {d['sl']:.2f}\nTP: {d['tp']:.2f}\nSupport: {d['support']:.2f}\nResistance: {d['resistance']:.2f}\nFVG: {d['fvg']}\nReason: {d['reason']}\nExpiry: 5 Min"
-    await update.message.reply_text(msg, parse_mode="Markdown")
-    if d['side'] != "WAIT" and context.job_queue:
-        context.job_queue.run_once(job_func, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data=d)
+    tag = "OTC" if d["is_otc"] else "REAL"
+    txt = tag + " DETAIL " + pair + "\n"
+    txt += "Side: " + d["side"] + "\n"
+    txt += "Conf: " + str(d["conf"]) + "% " + d["status"] + "\n"
+    txt += "Pattern: " + d["pattern"] + "\n"
+    txt += "RSI: " + str(d["rsi"]) + "\n"
+    txt += "Entry: " + str(round(d["price"], 2)) + "\n"
+    txt += "SL: " + str(round(d["sl"], 2)) + "\n"
+    txt += "TP: " + str(round(d["tp"], 2)) + "\n"
+    txt += "Reason: " + d["reason"] + "\n"
+    await update.message.reply_text(txt)
+    if d["side"] != "WAIT" and context.job_queue:
+        if d["is_otc"]:
+            context.job_queue.run_once(check_otc_one, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data=d)
+        else:
+            context.job_queue.run_once(check_real_one, EXPIRY_MIN*60, chat_id=update.effective_chat.id, data=d)
 
-async def winrate_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def winrate_cmd(update, context):
     total = wins_real + losses_real
-    wr = round((wins_real/total*100),1) if total>0 else 0
-    await update.message.reply_text(f"🏆 *WIN RATE - REAL ONLY*\n\nWins: {wins_real}\nLoss: {losses_real}\nTotal: {total}\nWin Rate: {wr}%", parse_mode="Markdown")
+    wr = round((wins_real/total*100), 1) if total > 0 else 0
+    txt = "REAL WINRATE\nWins: " + str(wins_real) + "\nLoss: " + str(losses_real) + "\nRate: " + str(wr) + "%"
+    await update.message.reply_text(txt)
 
-async def winrate_otc_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+async def winrate_otc_cmd(update, context):
     total = wins_otc + losses_otc
-    wr = round((wins_otc/total*100),1) if total>0 else 0
-    await update.message.reply_text(f"🏆 *WIN RATE - OTC ONLY*\n\nWins: {wins_otc}\nLoss: {losses_otc}\nTotal: {total}\nWin Rate: {wr}%", parse_mode="Markdown")
+    wr = round((wins_otc/total*100), 1) if total > 0 else 0
+    txt = "OTC WINRATE\nWins: " + str(wins_otc) + "\nLoss: " + str(losses_otc) + "\nRate: " + str(wr) + "%"
+    await update.message.reply_text(txt)
 
-# --- REAL RESULT JOBS ---
-async def check_real_result_job(context: ContextTypes.DEFAULT_TYPE):
+async def check_real_one(context):
     global wins_real, losses_real
     d = context.job.data
-    new = get_ict_signal(d["pair"])
+    new = get_signal(d["pair"])
     if not new:
         return
-    win = (new["price"] > d["price"] and d["side"]=="BUY") or (new["price"] < d["price"] and d["side"]=="SELL")
+    win = (new["price"] > d["price"] and d["side"] == "BUY") or (new["price"] < d["price"] and d["side"] == "SELL")
     if win:
         wins_real += 1
-        result = "WIN ✅"
+        res = "WIN"
     else:
         losses_real += 1
-        result = "LOSS ❌"
-    total = wins_real + losses_real
-    wr = round((wins_real/total*100),1) if total>0 else 0
-    msg = f"📢 *REAL RESULT - {d['pair']}*\n\nSide tha: {d['side']}\nEntry: {d['price']:.2f}\nAb Price: {new['price']:.2f}\nResult: {result}\n\n🏆 REAL Wins: {wins_real} | ❌ Loss: {losses_real} | 📊 {wr}%"
-    await context.bot.send_message(chat_id=context.job.chat_id, text=msg, parse_mode="Markdown")
+        res = "LOSS"
+    txt = "REAL RESULT " + d["pair"] + "\nResult: " + res
+    await context.bot.send_message(chat_id=context.job.chat_id, text=txt)
 
-async def check_real_results_job(context: ContextTypes.DEFAULT_TYPE):
+async def check_real_results(context):
     global wins_real, losses_real
-    signals = context.job.data["signals"]
-    msg = "📢 *REAL RESULTS ONLY - M5*\n\n"
-    for s in signals:
-        new = get_ict_signal(s["pair"])
+    sigs = context.job.data["signals"]
+    msg = "REAL RESULTS\n\n"
+    for s in sigs:
+        new = get_signal(s["pair"])
         if not new:
             continue
-        win = (new["price"] > s["price"] and s["side"]=="BUY") or (new["price"] < s["price"] and s["side"]=="SELL")
+        win = (new["price"] > s["price"] and s["side"] == "BUY") or (new["price"] < s["price"] and s["side"] == "SELL")
         if win:
             wins_real += 1
-            result = "WIN ✅"
+            res = "WIN"
         else:
             losses_real += 1
-            result = "LOSS ❌"
-        msg += f"{s['pair']} - {s['side']} | {s['price']:.2f} -> {new['price']:.2f} - {result}\n"
+            res = "LOSS"
+        msg += s["pair"] + " - " + s["side"] + " - " + res + "\n"
     total = wins_real + losses_real
-    wr = round((wins_real/total*100),1) if total>0 else 0
-    msg += f"\n🏆 REAL Wins: {wins_real}\n❌ Loss: {losses_real}\n📊 Win Rate: {wr}%"
-    await context.bot.send_message(chat_id=context.job.chat_id, text=msg, parse_mode="Markdown")
+    wr = round((wins_real/total*100), 1) if total > 0 else 0
+    msg += "\nWins: " + str(wins_real)
+    msg += "\nLoss: " + str(losses_real)
+    msg += "\nRate: " + str(wr) + "%"
+    await context.bot.send_message(chat_id=context.job.chat_id, text=msg)
 
-# --- OTC RESULT JOBS - ALAG ---
-async def check_otc_result_job(context: ContextTypes.DEFAULT_TYPE):
+async def check_otc_one(context):
     global wins_otc, losses_otc
     d = context.job.data
-    new = get_ict_signal(d["pair"])
+    new = get_signal(d["pair"])
     if not new:
         return
-    win = (new["price"] > d["price"] and d["side"]=="BUY") or (new["price"] < d["price"] and d["side"]=="SELL")
+    win = (new["price"] > d["price"] and d["side"] == "BUY") or (new["price"] < d["price"] and d["side"] == "SELL")
     if win:
         wins_otc += 1
-        result = "WIN ✅"
+        res = "WIN"
     else:
         losses_otc += 1
-        result = "LOSS ❌"
-    total = wins_otc + losses_otc
-    wr = round((wins_otc/total*100),1) if total>0 else 0
-    msg = f"📢 *OTC RESULT - {d['pair']}*\n\nSide tha: {d['side']}\nEntry: {d['price']:.2f}\nAb Price: {new['price']:.2f}\nResult: {result}\n\n🏆 OTC Wins: {wins_otc} | ❌ Loss: {losses_otc} | 📊 {wr}%"
-    await context.bot.send_message(chat_id=context.job.chat_id, text=msg, parse_mode="Markdown")
+        res = "LOSS"
+    txt = "OTC RESULT " + d["pair"] + "\nResult: " + res
+    await context.bot.send_message(chat_id=context.job.chat_id, text=txt)
 
-async def check_otc_results_job(context: ContextTypes.DEFAULT_TYPE):
+async def check_otc_results(context):
     global wins_otc, losses_otc
-    signals = context.job.data["signals"]
-    msg = "📢 *OTC RESULTS ONLY - M5*\n\n"
-    for s in signals:
-        new = get_ict_signal(s["pair"])
+    sigs = context.job.data["signals"]
+    msg = "OTC RESULTS\n\n"
+    for s in sigs:
+        new = get_signal(s["pair"])
         if not new:
             continue
-        win = (new["price"] > s["price"] and s["side"]=="BUY") or (new["price"] < s["price"] and s["side"]=="SELL")
+        win = (new["price"] > s["price"] and s["side"] == "BUY") or (new["price"] < s["price"] and s["side"] == "SELL")
         if win:
             wins_otc += 1
-            result = "WIN ✅"
+            res = "WIN"
         else:
             losses_otc += 1
-            result = "LOSS ❌"
-        msg += f"{s['pair']} - {s['side']} | {s['price']:.2f} -> {new['price']:.2f} - {result}\n"
+            res = "LOSS"
+        msg += s["pair"] + " - " + s["side"] + " - " + res + "\n"
     total = wins_otc + losses_otc
-    wr = round((wins_otc/total*100),1) if total>0 else 0
-    msg += f"\n🏆 OTC Wins: {wins_otc}\n❌ Loss: {losses_otc}\n📊 Win Rate: {wr
+    wr = round((wins_otc/total*100), 1) if total > 0 else 0
+    msg += "\nWins: " + str(wins_otc)
+    msg += "\nLoss: " + str(losses_otc)
+    msg += "\nRate: " + str(wr) + "%"
+    await context.bot.send_message(chat_id=context.job.chat_id, text=msg)
+
+async def help_cmd(update, context):
+    await update.message.reply_text("/all - Real\n/otc - OTC\n/winrate - Real\n/winrateotc - OTC")
+
+def run_web():
+    port = int(os.getenv("PORT", 10000))
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.end_headers()
+            self.wfile.write(b"Bot is Live")
+        def log_message(self, *a):
+            pass
+    HTTPServer(("0.0.0.0", port), H).serve_forever()
+
+def main():
+    threading.Thread(target=run_web, daemon=True).start()
+    app = Application.builder().token(TOKEN).build()
+    app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("all", all_cmd))
+    app.add_handler(CommandHandler("otc", otc_cmd))
+    app.add_handler(CommandHandler("signal", signal_cmd))
+    app.add_handler(CommandHandler("winrate", winrate_cmd))
+    app.add_handler(CommandHandler("winrateotc", winrate_otc_cmd))
+    app.add_handler(CommandHandler("help", help_cmd))
+    print("Bot Started")
+    app.run_polling()
+
+if __name__ == "__main__":
+    main()
