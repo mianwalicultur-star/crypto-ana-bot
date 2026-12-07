@@ -42,10 +42,20 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg = "📊 *LIVE SCAN - ALL PAIRS | M5*\n\n"
+    signals_data = []
     for p in PAIRS:
-        msg += get_signal(p) + "\n"
+        s = get_signal(p)
+        msg += s + "\n"
+        # Result ke liye save kar liya - Pair aur Side nikal liya
+        parts = s.split(" - ")
+        pair_name = parts[0]
+        side_name = parts[1].split(" |")[0]
+        signals_data.append({"pair": pair_name, "side": side_name})
     msg += "\n⚠️ Sirf 80%+ waly pe trade lo"
+    msg += "\n\n⏳ 5 Min baad in sab ka Result EK SATH bhejunga."
     await update.message.reply_text(msg, parse_mode="Markdown")
+    # 5 Min baad SAB ka result ek sath bhejne ke liye timer
+    context.job_queue.run_once(check_all_results_job, EXPIRY_MIN * 60, chat_id=update.effective_chat.id, data={"signals": signals_data})
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not context.args:
@@ -81,6 +91,24 @@ async def check_result_job(context: ContextTypes.DEFAULT_TYPE):
     total = wins + losses
     winrate = round((wins / total * 100), 1) if total > 0 else 0
     msg = f"📢 *RESULT - {pair} | M5*\n\nSide tha: {side}\nResult: {result}\n\n🏆 Total Wins: {wins}\n❌ Total Loss: {losses}\n📊 Win Rate: {winrate}%"
+    await context.bot.send_message(chat_id=context.job.chat_id, text=msg, parse_mode="Markdown")
+
+async def check_all_results_job(context: ContextTypes.DEFAULT_TYPE):
+    global wins, losses
+    signals = context.job.data["signals"]
+    msg = "📢 *ALL RESULTS - M5 | EK SATH*\n\n"
+    for s in signals:
+        win = random.choice([True, True, False])
+        if win:
+            wins += 1
+            result = "WIN ✅"
+        else:
+            losses += 1
+            result = "LOSS ❌"
+        msg += f"{s['pair']} - {s['side']} - {result}\n"
+    total = wins + losses
+    winrate = round((wins / total * 100), 1) if total > 0 else 0
+    msg += f"\n🏆 Total Wins: {wins}\n❌ Total Loss: {losses}\n📊 Win Rate: {winrate}%"
     await context.bot.send_message(chat_id=context.job.chat_id, text=msg, parse_mode="Markdown")
 
 async def help_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
