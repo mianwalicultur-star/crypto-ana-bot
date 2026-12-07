@@ -1,506 +1,258 @@
-import os, sys, json, urllib.request, threading, time, traceback, ssl
-from datetime import datetime, timedelta
-from flask import Flask
+import os, time, asyncio, random
+from datetime import datetime, timedelta, timezone
+import pytz
+import requests
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
-# --- FIX 1: Fatal Error 134 ka Fix - Buffer Lock khatam ---
-sys.stdout.reconfigure(line_buffering=True)
-sys.stderr.reconfigure(line_buffering=True)
-ssl._create_default_https_context = ssl._create_unverified_context
+TOKEN = os.environ.get("TOKEN")
+PKT = pytz.timezone("Asia/Karachi")
 
-# --- FIX 2: Flask - Render ko zinda rakhne ke liye, 2 bar nahi chalega ---
-app_flask = Flask(__name__)
-@app_flask.route('/')
-def home():
-    return "Bot ON Romi - Quick Trade"
-def run_flask():
-    try:
-        port = int(os.environ.get("PORT", 10000))
-        app_flask.run(host="0.0.0.0", port=port, use_reloader=False, threaded=True)
-    except Exception as e:
-        print("Flask Fail (Bot phir bhi chalega):", e, flush=True)
-flask_thread = threading.Thread(target=run_flask, daemon=True)
-flask_thread.start()
-
-TOKEN = os.getenv("TOKEN")
-MY_CHAT_ID = 5148654366
-
+# ========== ALL PAIRS ==========
 PAIRS = {
+    # Forex + Gold
     "XAUUSD": "GC=F", "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X",
-    "USDJPY": "USDJPY=X", "AUDUSD": "AUDUSD=X", "USDCHF": "USDCHF=X",
-    "USDCAD": "USDCAD=X", "NZDUSD": "NZDUSD=X", "EURGBP": "EURGBP=X",
-    "EURJPY": "EURJPY=X", "GBPJPY": "GBPJPY=X",
-    "BTC": "BTC-USD", "ETH": "ETH-USD", "SOL": "SOL-USD",
-    "AAPL": "AAPL", "TSLA": "TSLA", "AMZN": "AMZN", "MSFT": "MSFT", "NVDA": "NVDA", "GOOGL": "GOOGL", "META": "META",
+    "USDJPY": "USDJPY=X", "AUDUSD": "AUDUSD=X", "USDCAD": "USDCAD=X",
+    "NZDUSD": "NZDUSD=X", "USDCHF": "USDCHF=X", "EURGBP": "EURGBP=X",
+    "EURJPY": "EURJPY=X", "GBPJPY": "GBPJPY=X", "EURAUD": "EURAUD=X",
+    # Crypto
+    "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD", "SOLUSD": "SOL-USD",
+    "LTCUSD": "LTC-USD", "XRPUSD": "XRP-USD",
+    # Stocks
+    "AAPL": "AAPL", "TSLA": "TSLA", "AMZN": "AMZN",
+    "MSFT": "MSFT", "NVDA": "NVDA", "GOOGL": "GOOGL",
 }
 
-def get_trade_time():
-    now = datetime.now()
+# ========== PRICE + DATA ==========
+def get_price(symbol):
+    try:
+        # Yahoo Finance - Free, No API Key
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?range=1d&interval=5m"
+        headers = {"User-Agent": "Mozilla/5.0"}
+        r = requests.get(url, headers=headers, timeout=10)
+        data = r.json()["chart"]["result"][0]
+        closes = [c for c in data["indicators"]["quote"][0]["close"] if c is not None]
+        highs = [h for h in data["indicators"]["quote"][0]["high"] if h is not None]
+        lows = [l for l in data["indicators"]["quote"][0]["low"] if l is not None]
+        if len(closes) < 20:
+            return None
+        price = closes[-1]
+        return {"price": price, "closes": closes, "highs": highs, "lows": lows}
+    except:
+        return None
+
+def calc_rsi(closes, period=14):
+    if len(closes) < period+1: return 50
+    gains, losses = [], []
+    for i in range(1, len(closes)):
+        diff = closes[i] - closes[i-1]
+        gains.append(max(diff, 0)); losses.append(max(-diff, 0))
+    avg_gain = sum(gains[-period:]) / period
+    avg_loss = sum(losses[-period:]) / period
+    if avg_loss == 0: return 70
+    rs = avg_gain / avg_loss
+    return round(100 - (100 / (1 + rs)), 1)
+
+def calc_ema(closes, period=50):
+    if len(closes) < period: return closes[-1]
+    k = 2 / (period + 1)
+    ema = sum(closes[:period]) / period
+    for p in closes[period:]:
+        ema = p * k + ema * (1 - k)
+    return round(ema, 4)
+
+def get_next_trade_time():
+    now = datetime.now(PKT)
+    # Agli 5 min wali candle
     minute = (now.minute // 5 + 1) * 5
     if minute >= 60:
         nxt = now.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
     else:
         nxt = now.replace(minute=minute, second=0, microsecond=0)
     end = nxt + timedelta(minutes=5)
-    return f"{nxt.strftime('%I:%M %p')} - {end.strftime('%I:%M %p')} wali Candle"
+    return nxt.strftime("%I:%M %p"), end.strftime("%I:%M %p")
 
-def get_json_debug(url):
-    sep = "&" if "?" in url else "?"
-    url2 = f"{url}{sep}t={int(time.time())}"
-    try:
-        req = urllib.request.Request(url2, headers={"User-Agent": "Mozilla/5.0", "Cache-Control": "no-cache"})
-        with urllib.request.urlopen(req, timeout=12) as r:
-            return json.loads(r.read().decode()), "OK"
-    except Exception as e:
-        return None, str(e)[:120]
+def get_sl_tp_dist(price):
+    if price > 1000: return 20, 7
+    if price > 100: return 1.5, 0.5
+    if price > 10: return 0.5, 0.2
+    if price > 1: return 0.0020, 0.0007
+    return 0.002, 0.0007
 
-def get_json(url):
-    d, err = get_json_debug(url)
-    if d is None:
-        raise Exception(err)
-    return d
+# ========== MAIN SIGNAL LOGIC - ICT + S/R + INDICATOR ==========
+def get_full_signal(pair):
+    sym = PAIRS.get(pair)
+    if not sym: return None
+    d = get_price(sym)
+    if not d: return None
 
-def get_exness_gold():
-    try:
-        d = get_json("https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT")
-        return round(float(d["price"]) - 3, 2)
-    except:
-        pass
-    try:
-        d = get_json("https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT-SWAP")
-        return round(float(d["data"][0]["last"]), 2)
-    except:
-        pass
-    try:
-        d = get_json("https://data-asg.goldprice.org/dbXRates/USD")
-        return round(float(d["items"][0]["xauPrice"]), 2)
-    except:
-        pass
-    try:
-        d = get_json("https://api.gold-api.com/price/XAU")
-        return round(float(d["price"]), 2)
-    except:
-        pass
-    return 0
+    price = d["price"]; closes = d["closes"]; highs = d["highs"]; lows = d["lows"]
+    rsi = calc_rsi(closes)
+    ema50 = calc_ema(closes, 50)
 
-def get_candles(symbol, tf="5m", limit=100):
-    if symbol == "GC=F":
-        try:
-            d = get_json(f"https://data-api.binance.vision/api/v3/klines?symbol=PAXGUSDT&interval={tf}&limit={limit}")
-            closes = [float(c[4]) - 3 for c in d]
-            highs = [float(c[2]) - 3 for c in d]
-            lows = [float(c[3]) - 3 for c in d]
-            fake = [[0, 0, h, l, c, 0] for h, l, c in zip(highs, lows, closes)]
-            return closes, highs, lows, fake
-        except Exception as e:
-            print("Vision Fail:", e, flush=True)
-        try:
-            d = get_json(f"https://www.okx.com/api/v5/market/candles?instId=XAU-USDT-SWAP&bar={tf}&limit={limit}")
-            data = d["data"][::-1]
-            closes = [float(c[4]) for c in data]
-            highs = [float(c[2]) for c in data]
-            lows = [float(c[3]) for c in data]
-            fake = [[0, c[1], c[2], c[3], c[4], 0] for c in data]
-            return closes, highs, lows, fake
-        except Exception as e:
-            print("OKX Fail:", e, flush=True)
-        return [], [], [], []
-    try:
-        if "=X" in symbol:
-            bin_sym = symbol.replace("=X", "") + "USDT"
-        elif "-USD" in symbol:
-            bin_sym = symbol.replace("-USD", "") + "USDT"
-        else:
-            bin_sym = symbol + "USDT"
-        d = get_json(f"https://data-api.binance.vision/api/v3/klines?symbol={bin_sym}&interval={tf}&limit={limit}")
-        closes = [float(c[4]) for c in d]
-        highs = [float(c[2]) for c in d]
-        lows = [float(c[3]) for c in d]
-        fake = [[0, c[1], c[2], c[3], c[4], 0] for c in d]
-        return closes, highs, lows, fake
-    except:
-        pass
-    try:
-        d = get_json(f"https://query2.finance.yahoo.com/v8/finance/chart/{symbol}?interval={tf}&range=2d")
-        q = d["chart"]["result"][0]["indicators"]["quote"][0]
-        closes = [float(x) for x in q["close"] if x is not None]
-        highs = [float(x) for x in q["high"] if x is not None]
-        lows = [float(x) for x in q["low"] if x is not None]
-        fake = [[0, 0, h, l, c, 0] for h, l, c in zip(highs, lows, closes)]
-        return closes[-limit:], highs[-limit:], lows[-limit:], fake[-limit:]
-    except:
-        pass
-    return [], [], [], []
+    # Support / Resistance - Pichli 20 candle ka High/Low
+    res = round(max(highs[-20:]), 4)
+    sup = round(min(lows[-20:]), 4)
 
-def rsi_calc(closes, period=14):
-    if len(closes) < period + 1:
-        return 50
-    gains = 0
-    losses = 0
-    for i in range(1, period + 1):
-        d = closes[-i] - closes[-i - 1]
-        if d > 0:
-            gains += d
-        else:
-            losses += -d
-    if losses == 0:
-        return 80
-    rs = (gains / period) / (losses / period)
-    return round(100 - (100 / (1 + rs)), 1)
+    # ICT - FVG Check
+    fvg = "NONE"
+    # Last 3 candle me gap
+    if len(closes) >= 3:
+        if lows[-1] > highs[-3]:
+            fvg = "BULLISH FVG"
+        elif highs[-1] < lows[-3]:
+            fvg = "BEARISH FVG"
 
-def ema_calc(closes, period):
-    if len(closes) < period:
-        return closes[-1] if closes else 0
-    k = 2 / (period + 1)
-    ema = closes[0]
-    for c in closes:
-        ema = c * k + ema * (1 - k)
-    return ema
+    # ICT - Order Block
+    ob = "NONE"
+    if closes[-2] < closes[-1] and closes[-2] < closes[-3]:
+        ob = "BULLISH OB"
+    elif closes[-2] > closes[-1] and closes[-2] > closes[-3]:
+        ob = "BEARISH OB"
 
-def get_sr(highs, lows):
-    if not highs:
-        return 0, 0
-    return round(min(lows[-50:]), 4), round(max(highs[-50:]), 4)
+    # ICT - Liquidity Sweep - Sab se Strong
+    sweep = "NONE"
+    if lows[-1] < min(lows[-10:-1]) and closes[-1] > lows[-1]:
+        sweep = "SWEEP DOWN - BUY"
+    elif highs[-1] > max(highs[-10:-1]) and closes[-1] < highs[-1]:
+        sweep = "SWEEP UP - SELL"
 
-def check_fvg(data):
-    if len(data) < 3:
-        return "NO"
-    if float(data[-3][2]) < float(data[-1][3]):
-        return "BULLISH FVG"
-    if float(data[-3][3]) > float(data[-1][2]):
-        return "BEARISH FVG"
-    return "NO"
+    # Candle Pattern
+    candle = "NEUTRAL"
+    last_open = closes[-2]; last_close = closes[-1]
+    if last_close > last_open and (last_close - last_open) > abs(price - last_close) * 2:
+        candle = "BULLISH ENGULFING / HAMMER"
+    elif last_close < last_open and (last_open - last_close) > abs(price - last_close) * 2:
+        candle = "BEARISH ENGULFING / SHOOTING STAR"
 
-def check_ob(data):
-    if len(data) < 5:
-        return "NO"
-    if float(data[-1][4]) > float(data[-1][1]):
-        return "BULLISH OB"
-    else:
-        return "BEARISH OB"
+    tp_dist, sl_dist = get_sl_tp_dist(price)
+    t_start, t_end = get_next_trade_time()
 
-def check_fake(data, sup, res):
-    if len(data) < 5:
-        return "NO"
-    lh = float(data[-1][2])
-    ll = float(data[-1][3])
-    lc = float(data[-1][4])
-    if lh > res and lc < res:
-        return "FAKE BREAKOUT UP - SELL"
-    if ll < sup and lc > sup:
-        return "FAKE BREAKOUT DOWN - BUY"
-    if ll < sup and (lc - ll) > 5:
-        return "LIQUIDITY SWEEP DOWN - BUY"
-    if lh > res and (lh - lc) > 5:
-        return "LIQUIDITY SWEEP UP - SELL"
-    return "NO"
-
-def analyze_tf(pair_key, tf_label, tf):
-    symbol = PAIRS.get(pair_key.upper(), "EURUSD=X")
-    closes, highs, lows, data = get_candles(symbol, tf, 100)
-    if not closes:
-        return None
-    price = closes[-1]
-    rsi = rsi_calc(closes)
-    ema50 = ema_calc(closes, 50)
-    ema200 = ema_calc(closes, 200)
-    sup, res = get_sr(highs, lows)
-    fvg = check_fvg(data)
-    ob = check_ob(data)
-    fake = check_fake(data, sup, res)
-    if price > ema50 and price > ema200:
-        trend = "BULLISH"
-    elif price < ema50 and price < ema200:
-        trend = "BEARISH"
-    else:
-        trend = "SIDEWAYS"
-    if price > res:
-        bos = "BOS UP"
-    elif price < sup:
-        bos = "BOS DOWN"
-    else:
-        bos = "NO"
-    return {"tf": tf_label, "price": round(price, 4), "rsi": rsi, "ema50": round(ema50, 4), "ema200": round(ema200, 4), "sup": sup, "res": res, "fvg": fvg, "ob": ob, "trend": trend, "bos": bos, "fake": fake, "closes": closes}
-
-def predict_next_m5(m5):
-    if not m5:
-        return "WAIT", 0, []
-    price = m5["price"]
-    rsi = m5["rsi"]
-    closes = m5["closes"]
-    up = 0
-    down = 0
-    reasons = []
-    if rsi < 30:
-        up += 25
-        reasons.append("RSI Oversold - UP")
-    elif rsi > 70:
-        down += 25
-        reasons.append("RSI Overbought - DOWN")
-    elif rsi < 45:
-        up += 10
-        reasons.append("RSI Neeche se Upar")
-    elif rsi > 55:
-        down += 10
-        reasons.append("RSI Upar se Neeche")
-    if price > m5["ema50"]:
-        up += 20
-        reasons.append("Price EMA ke Upar")
-    else:
-        down += 20
-        reasons.append("Price EMA ke Neeche")
-    if closes[-1] > closes[-3]:
-        up += 15
-        reasons.append("Last 3 Candle UP")
-    else:
-        down += 15
-        reasons.append("Last 3 Candle DOWN")
-    if abs(price - m5["sup"]) / price < 0.001:
-        up += 20
-        reasons.append("Support pe hai")
-    if abs(price - m5["res"]) / price < 0.001:
-        down += 20
-        reasons.append("Resistance pe hai")
-    total = up + down
-    if up > down:
-        if total > 0:
-            conf = round(up / total * 100)
-        else:
-            conf = 50
-        return "🟢 UP - CALL", conf, reasons
-    else:
-        if total > 0:
-            conf = round(down / total * 100)
-        else:
-            conf = 50
-        return "🔴 DOWN - PUT", conf, reasons
-
-def get_full_signal(pair_key):
-    m5 = analyze_tf(pair_key, "M5", "5m")
-    m10 = analyze_tf(pair_key, "M10", "15m")
-    m30 = analyze_tf(pair_key, "M30", "30m")
-    if not m5:
-        return None
-    price = m5["price"]
-    sup = m5["sup"]
-    res = m5["res"]
-    if pair_key.upper() == "XAUUSD":
-        exness = get_exness_gold()
-    else:
-        exness = price
-    nxt, conf, reasons = predict_next_m5(m5)
-    if "UP" in nxt:
-        q_action = "BUY / CALL 🟢"
-        q_entry = price
-        q_sl = sup
-        q_tp = res
-        q_tp2 = round(price + (res - price) * 1.5, 4)
-    else:
-        q_action = "SELL / PUT 🔴"
-        q_entry = price
-        q_sl = res
-        q_tp = sup
-        q_tp2 = round(price - (price - sup) * 1.5, 4)
+    # ===== DECISION - 5 CHECK SYSTEM =====
+    score = 50
     signal = "WAIT"
-    entry = "-"
-    tp = "-"
-    sl = "-"
-    reason = "Abhi ICT Setup Pura Nahi"
-    plan = "Wait karo, neeche dono plan dekho"
-    if "FAKE BREAKOUT DOWN" in m5["fake"] or "SWEEP DOWN" in m5["fake"]:
+    reason = ""
+    
+    # BUY Conditions
+    buy_points = 0
+    if "SWEEP DOWN" in sweep: buy_points += 3
+    if fvg == "BULLISH FVG": buy_points += 1
+    if ob == "BULLISH OB": buy_points += 1
+    if rsi < 45: buy_points += 1
+    if price > ema50: buy_points += 1
+    if abs(price - sup) / price < 0.002: buy_points += 1  # Support ke paas
+
+    sell_points = 0
+    if "SWEEP UP" in sweep: sell_points += 3
+    if fvg == "BEARISH FVG": sell_points += 1
+    if ob == "BEARISH OB": sell_points += 1
+    if rsi > 55: sell_points += 1
+    if price < ema50: sell_points += 1
+    if abs(price - res) / price < 0.002: sell_points += 1
+
+    if buy_points >= 4:
         signal = "BUY"
-        entry = price
-        tp = round(price + 20, 4)
-        sl = round(price - 7, 4)
-        reason = "ICT BUY - Fake Breakout + Sweep"
-        plan = "Abhi BUY lo"
-    elif "FAKE BREAKOUT UP" in m5["fake"] or "SWEEP UP" in m5["fake"]:
+        score = 65 + buy_points * 3
+        if score > 92: score = 92
+        reason = f"ICT BUY | {sweep if 'SWEEP' in sweep else fvg + ' + ' + ob}"
+        entry = price; tp = round(price + tp_dist, 4); sl = round(price - sl_dist, 4)
+    elif sell_points >= 4:
         signal = "SELL"
-        entry = price
-        tp = round(price - 20, 4)
-        sl = round(price + 7, 4)
-        reason = "ICT SELL - Fake Breakout + Sweep"
-        plan = "Abhi SELL lo"
-    elif m5["fvg"] == "BULLISH FVG" and "BULLISH" in m5["ob"]:
-        signal = "BUY"
-        entry = price
-        tp = round(price + 20, 4)
-        sl = round(price - 7, 4)
-        reason = "ICT BUY - FVG + OB"
-        plan = "Abhi BUY lo"
-    elif m5["fvg"] == "BEARISH FVG" and "BEARISH" in m5["ob"]:
-        signal = "SELL"
-        entry = price
-        tp = round(price - 20, 4)
-        sl = round(price + 7, 4)
-        reason = "ICT SELL - FVG + OB"
-        plan = "Abhi SELL lo"
-    buy_plan = f"AGAR {sup} (Support) pe Bullish Candle bane TO BUY\nBUY: {sup} | SL: {round(float(sup) - 7, 4)} | TP: {round(float(sup) + 20, 4)}"
-    sell_plan = f"AGAR {res} (Resistance) pe Bearish Candle bane TO SELL\nSELL: {res} | SL: {round(float(res) + 7, 4)} | TP: {round(float(res) - 20, 4)}"
-    def tf_move(d):
-        if not d:
-            return "NO DATA"
-        if d["trend"] == "BULLISH":
-            return f"🟢 UPAR - {d['price']} se {d['res']} tak"
-        elif d["trend"] == "BEARISH":
-            return f"🔴 NEECHE - {d['price']} se {d['sup']} tak"
+        score = 65 + sell_points * 3
+        if score > 92: score = 92
+        reason = f"ICT SELL | {sweep if 'SWEEP' in sweep else fvg + ' + ' + ob}"
+        entry = price; tp = round(price - tp_dist, 4); sl = round(price + sl_dist, 4)
+    else:
+        # Kamzor - WAIT
+        if buy_points > sell_points:
+            signal = "WAIT - BUY BIAS"
+            score = 50 + buy_points * 2
         else:
-            return f"🟡 SIDEWAYS - {d['sup']} aur {d['res']} ke beech"
-    moves = {"M5": tf_move(m5), "M10": tf_move(m10), "M30": tf_move(m30)}
-    trade_time = get_trade_time()
-    return {"pair": pair_key.upper(), "signal": signal, "entry": entry, "tp": tp, "sl": sl, "reason": reason, "plan": plan, "buy_plan": buy_plan, "sell_plan": sell_plan, "moves": moves, "m5": m5, "m10": m10, "m30": m30, "exness": exness, "next": nxt, "conf": conf, "reasons": reasons, "q_action": q_action, "q_entry": q_entry, "q_sl": q_sl, "q_tp": q_tp, "q_tp2": q_tp2, "trade_time": trade_time}
+            signal = "WAIT - SELL BIAS"
+            score = 50 + sell_points * 2
+        entry = price; tp = round(price + tp_dist, 4); sl = round(price - sl_dist, 4)
 
-def format_full(s):
-    if not s:
-        return "Price nahi mila, /test bhejo"
-    m5 = s["m5"]
-    m30 = s["m30"]
-    if s["signal"] in ["BUY", "SELL"]:
-        icon = "✅"
-    else:
-        icon = "⏳"
-    msg = f"{icon} {s['pair']} - ICT + QUICK TRADE\n"
-    if s["pair"] == "XAUUSD":
-        msg += f"💰 EXNESS GOLD: {s['exness']} (Live)\n"
-    msg += f"Price: {m5['price']} | Abhi: {datetime.now().strftime('%I:%M %p')}\n\n"
-    msg += f"⏰ TRADE TIME: {s['trade_time']}\nPocket Option me isi time wali 5 Min Trade lagao\n\n"
-    msg += f"⚡ QUICK TRADE - NEXT M5:\n{s['next']} | Confidence: {s['conf']}%\n"
-    msg += f"Action: {s['q_action']}\n"
-    msg += f"Entry: {s['q_entry']} | SL: {s['q_sl']} | TP1: {s['q_tp']} | TP2: {s['q_tp2']}\n"
-    if s["conf"] >= 70:
-        msg += "✅ Trade Lagao - Strong\n"
-    elif s["conf"] >= 60:
-        msg += "⚠️ Half Amount Lagao\n"
-    else:
-        msg += "🚫 Trade Mat Lagao - Wait karo\n"
-    msg += f"Kyun: {', '.join(s['reasons'])}\n\n"
-    msg += f"📍 SUPPORT: {m5['sup']} | RESISTANCE: {m5['res']}\n\n"
-    msg += f"🧠 ICT:\nFVG: {m5['fvg']} | OB: {m5['ob']}\nBOS: {m5['bos']} | Fake: {m5['fake']}\nTrend M5: {m5['trend']} | M30: {m30['trend'] if m30 else '-'}\n\n"
-    if m5["rsi"] < 30:
-        rsi_txt = "Oversold - Upar ka ishara"
-    elif m5["rsi"] > 70:
-        rsi_txt = "Overbought - Neeche ka ishara"
-    else:
-        rsi_txt = "Neutral"
-    msg += f"📊 RSI {m5['rsi']}: {rsi_txt} | EMA50: {m5['ema50']}\n\n"
-    msg += f"📈 MOVE:\nM5: {s['moves']['M5']}\nM10: {s['moves']['M10']}\nM30: {s['moves']['M30']}\n\n"
-    msg += f"🎯 ICT PLAN:\n{s['plan']}\nENTRY: {s['entry']} | SL: {s['sl']} | TP: {s['tp']}\n\n"
-    msg += f"🟢 BUY KAB:\n{s['buy_plan']}\n\n"
-    msg += f"🔴 SELL KAB:\n{s['sell_plan']}\n\n"
-    msg += f"Reason: {s['reason']}"
-    return msg
+    action = "🟢 UP LAGAO" if signal == "BUY" else "🔴 DOWN LAGAO" if signal == "SELL" else "⏳ WAIT KARO"
+    trade_advice = "TRADE LO - Strong Hai" if score >= 70 else "SKIP KARO - Kamzor Hai"
 
+    return {
+        "pair": pair, "price": round(price, 4), "signal": signal, "score": score,
+        "entry": round(entry, 4), "sl": sl, "tp": tp, "rsi": rsi, "ema": ema50,
+        "sup": sup, "res": res, "fvg": fvg, "ob": ob, "sweep": sweep,
+        "candle": candle, "reason": reason, "action": action,
+        "advice": trade_advice, "t_start": t_start, "t_end": t_end
+    }
+
+def format_signal(s):
+    if not s: return "❌ Data nahi mila, dobara try karo"
+    emoji = "🟢" if s["signal"] == "BUY" else "🔴" if s["signal"] == "SELL" else "⏳"
+    return f"""{emoji} **{s['pair']} - {s['signal']} - {s['score']}%**
+
+⏰ **TRADE TIME:** {s['t_start']} - {s['t_end']} (5 Min)
+📊 **POCKET OPTION ACTION:** {s['action']}
+💡 **ADVICE:** {s['advice']}
+
+💰 **PRICE:** {s['price']}
+🎯 **ENTRY:** {s['entry']}
+🛡️ **SL (MT5 ke liye):** {s['sl']} | **TP:** {s['tp']}
+
+📍 **SUPPORT:** {s['sup']} | **RESISTANCE:** {s['res']}
+🧠 **ICT:** {s['fvg']} | {s['ob']}
+⚡ **SWEEP:** {s['sweep']}
+🕯️ **CANDLE:** {s['candle']}
+📈 **RSI:** {s['rsi']} | **EMA50:** {s['ema']}
+
+📝 **REASON:** {s['reason']}
+
+⚠️ Pocket Option me Expiry = 5 Min rakho
+💰 Amount = Balance ka 2% hi lagao"""
+
+# ========== COMMANDS ==========
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("✅ Bot ON Romi - Quick Trade!\n\n/signal XAUUSD - Gold Quick Trade\n/signal EURUSD - Forex\n/all - Sary Pairs Next M5 UP/DOWN + SL/TP + Time\n/quick - Sirf Best Quick Trades\n/test - Server Test")
-
-async def test_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("⏳ Test kar raha hun...")
-    tests = [
-        ("Binance Vision Gold", "https://data-api.binance.vision/api/v3/ticker/price?symbol=PAXGUSDT"),
-        ("OKX Gold", "https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT-SWAP"),
-        ("GoldPrice", "https://data-asg.goldprice.org/dbXRates/USD"),
-        ("Yahoo Gold", "https://query2.finance.yahoo.com/v8/finance/chart/GC=F?interval=5m&range=1d"),
-    ]
-    msg = "🔍 TEST:\n\n"
-    for name, url in tests:
-        d, err = get_json_debug(url)
-        if d:
-            msg += f"✅ {name}: CHAL RAHA HAI\n"
-        else:
-            msg += f"❌ {name}: BLOCK - {err}\n"
-    await update.message.reply_text(msg)
+    await update.message.reply_text(
+        "👋 **ROMI QUICK TRADE BOT - Pocket Option 5 Min**\n\n"
+        "Commands:\n"
+        "/signal XAUUSD - Ek pair ka signal\n"
+        "/all - Sary pairs ka signal\n"
+        "/quick - Sirf Strong (70%+) wale\n"
+        "/pairs - Sary pairs ki list\n"
+        "/test - Bot check",
+        parse_mode="Markdown")
 
 async def pairs_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("📋 PAIRS:\nForex: EURUSD, GBPUSD, USDJPY, AUDUSD, USDCHF, USDCAD, NZDUSD, EURGBP, EURJPY, GBPJPY\nGold: XAUUSD\nCrypto: BTC, ETH, SOL\nStocks: AAPL, TSLA, AMZN, MSFT, NVDA, GOOGL, META")
+    txt = "📋 **SARY PAIRS:**\n\n" + ", ".join(PAIRS.keys()) + "\n\nSignal ke liye likho:\n`/signal XAUUSD`\n`/all`"
+    await update.message.reply_text(txt, parse_mode="Markdown")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if context.args:
-        pair = context.args[0].upper()
-    else:
-        pair = "XAUUSD"
-    await update.message.reply_text(f"⏳ {pair} ka Fresh Price le raha hun...")
+    if not context.args:
+        await update.message.reply_text("Likho: `/signal XAUUSD`", parse_mode="Markdown"); return
+    pair = context.args[0].upper()
+    if "BTC" in pair and "USD" not in pair: pair = "BTCUSD"
+    if pair not in PAIRS:
+        await update.message.reply_text(f"❌ {pair} nahi hai. /pairs likho"); return
+    await update.message.reply_text("⏳ Scanning... ICT + S/R + RSI check ho raha hai...")
     s = get_full_signal(pair)
-    await update.message.reply_text(format_full(s))
+    await update.message.reply_text(format_signal(s), parse_mode="Markdown")
 
 async def all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("⏳ Sary Pairs Scan kar raha hun - Next M5 UP/DOWN + SL/TP + Time...")
-    all_pairs = ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "USDCAD", "EURJPY", "GBPJPY", "BTC", "ETH", "SOL", "AAPL", "TSLA", "AMZN", "MSFT", "NVDA", "GOOGL", "META"]
-    results = []
-    for pair in all_pairs:
-        try:
-            s = get_full_signal(pair)
-            if s:
-                results.append(s)
-        except:
-            pass
-    if not results:
-        await update.message.reply_text("Price nahi mila, /test bhejo")
-        return
-    results.sort(key=lambda x: x["conf"], reverse=True)
-    trade_time = get_trade_time()
-    msg = f"🏆 ALL PAIRS - NEXT M5 QUICK TRADE\n⏰ TRADE TIME: {trade_time}\n\n"
-    for s in results:
-        if "UP" in s["next"]:
-            emoji = "🟢 UP"
-        else:
-            emoji = "🔴 DOWN"
-        if s["conf"] >= 70:
-            tag = "🔥 STRONG"
-        elif s["conf"] >= 60:
-            tag = "⚠️ MEDIUM"
-        else:
-            tag = "🚫 WEAK"
-        msg += f"{emoji} {s['pair']} - {s['q_action']} | {s['conf']}% {tag}\n"
-        msg += f"   Entry: {s['q_entry']} | SL: {s['q_sl']} | TP: {s['q_tp']}\n"
-        msg += f"   Sup: {s['m5']['sup']} | Res: {s['m5']['res']} | RSI: {s['m5']['rsi']}\n\n"
-    best = results[0]
-    msg += f"⭐ BEST QUICK TRADE: {best['pair']} - {best['q_action']} ({best['conf']}%)\n"
-    msg += f"Time: {trade_time}\nEntry: {best['q_entry']} | SL: {best['q_sl']} | TP: {best['q_tp']}"
-    await update.message.reply_text(msg)
+    await update.message.reply_text("⏳ Sary Pairs Scan ho rahe hain... 30 sec wait karo...")
+    msg = "📊 **SARY PAIRS - QUICK TRADE (M5)**\n\n"
+    for pair in PAIRS:
+        s = get_full_signal(pair)
+        if s:
+            e = "🟢" if s["signal"]=="BUY" else "🔴" if s["signal"]=="SELL" else "⏳"
+            msg += f"{e} {pair} - {s['signal']} {s['score']}% | {s['t_start']} | RSI {s['rsi']}\n"
+        time.sleep(0.3)
+    msg += "\nDetail ke liye: `/signal XAUUSD`"
+    await update.message.reply_text(msg, parse_mode="Markdown")
 
 async def quick_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("⏳ Sirf Strong Quick Trades dhoond raha hun...")
-    all_pairs = ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "AUDUSD", "BTC", "ETH", "AAPL", "TSLA", "NVDA"]
-    results = []
-    for pair in all_pairs:
-        try:
-            s = get_full_signal(pair)
-            if s and s["conf"] >= 70:
-                results.append(s)
-        except:
-            pass
-    trade_time = get_trade_time()
-    if not results:
-        await update.message.reply_text(f"⏳ Abhi koi Strong Quick Trade nahi\nTrade Time: {trade_time}\n5 min baad /quick bhejo")
-        return
-    msg = f"⚡ QUICK TRADES - STRONG ONLY\n⏰ TIME: {trade_time}\n\n"
-    for s in results:
-        msg += f"{s['q_action']} {s['pair']} - {s['conf']}%\nEntry: {s['q_entry']} | SL: {s['q_sl']} | TP: {s['q_tp']}\n\n"
-    msg += "Pocket Option me 5 Min Expiry pe lagao"
-    await update.message.reply_text(msg)
-
-def main():
-    try:
-        print("TOKEN:", "YES" if TOKEN else "NO", flush=True)
-        if not TOKEN:
-            while True:
-                time.sleep(10)
-        app = Application.builder().token(TOKEN).build()
-        app.add_handler(CommandHandler("start", start))
-        app.add_handler(CommandHandler("signal", signal_cmd))
-        app.add_handler(CommandHandler("all", all_cmd))
-        app.add_handler(CommandHandler("quick", quick_cmd))
-        app.add_handler(CommandHandler("pairs", pairs_cmd))
-        app.add_handler(CommandHandler("test", test_cmd))
-        print("Bot Started - Quick Trade", flush=True)
-        # FIX 3: Purane Bot ko kick karega, Conflict khatam, 2 bar nahi chalega
-        app.run_polling(drop_pending_updates=True, allowed_updates=Update.ALL_TYPES, close_loop=False)
-    except Exception as e:
-        print("CRASH:", flush=True)
-        traceback.print_exc()
-        while True:
-            time.sleep(10)
-
-if __name__ == "__main__":
-    main()
+    await update.message.reply_text("⏳ Sirf Strong Signals dhoond raha hun...")
+    found = []
+    for pair in PAIRS:
+        s = get_full_signal(pair)
+        if s and s["score"] >= 70 and s["signal"] in ["BUY","SELL"]:
+            found.append(s)
+        time.sleep(0.3)
+    if not found:
+        await update.message.reply_text("⏳ Abhi koi Strong (70%+) nahi hai. 10
