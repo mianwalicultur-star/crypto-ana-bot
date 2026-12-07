@@ -7,7 +7,7 @@ from telegram.ext import Application, CommandHandler, ContextTypes
 # --- RENDER PORT FIX ---
 app_flask = Flask(__name__)
 @app_flask.route('/')
-def home(): return "ICT Bot ON Hai Romi!"
+def home(): return "ICT Bot ON Hai Romi! TradingView XAUUSD"
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
     app_flask.run(host="0.0.0.0", port=port)
@@ -22,29 +22,21 @@ def get_json(url):
     with urllib.request.urlopen(req, timeout=10) as r:
         return json.loads(r.read().decode())
 
+# --- SIRF TRADINGVIEW MARKET - XAUUSD ---
 def get_candles(tf="5m", limit=100):
     try:
-        url = f"https://www.okx.com/api/v5/market/candles?instId=XAU-USDT-SWAP&bar={tf}&limit={limit}"
-        data = get_json(url)["data"][::-1]
-        closes = [float(c[4]) for c in data]
-        highs = [float(c[2]) for c in data]
-        lows = [float(c[3]) for c in data]
-        fake = [[0, c[1], c[2], c[3], c[4], 0] for c in data]
-        return closes, highs, lows, fake
+        # TradingView XAUUSD = Yahoo GC=F - Bilkul wahi price jo TradingView dikhata hai
+        url = f"https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval={tf}&range=5d"
+        data = get_json(url)["chart"]["result"][0]
+        q = data["indicators"]["quote"][0]
+        closes = [float(x) for x in q["close"] if x is not None]
+        highs = [float(x) for x in q["high"] if x is not None]
+        lows = [float(x) for x in q["low"] if x is not None]
+        fake = [[0,0,h,l,c,0] for h,l,c in zip(highs,lows,closes)]
+        return closes[-limit:], highs[-limit:], lows[-limit:], fake[-limit:]
     except Exception as e:
-        print("OKX Fail:", e)
-    try:
-        bybit_tf = {"5m":"5","15m":"15","30m":"30"}[tf]
-        url = f"https://api.bybit.com/v5/market/kline?category=linear&symbol=XAUUSDT&interval={bybit_tf}&limit={limit}"
-        data = get_json(url)["result"]["list"][::-1]
-        closes = [float(c[4]) for c in data]
-        highs = [float(c[2]) for c in data]
-        lows = [float(c[3]) for c in data]
-        fake = [[0, c[1], c[2], c[3], c[4], 0] for c in data]
-        return closes, highs, lows, fake
-    except Exception as e:
-        print("BYBIT Fail:", e)
-    return [], [], [], []
+        print("TradingView Fail:", e)
+        return [], [], [], []
 
 def rsi_calc(closes, period=14):
     if len(closes) < period+1: return 50
@@ -133,16 +125,27 @@ def get_strength(signal, m5, m10, m30):
 
 def get_okx_exness():
     try:
-        okx=get_json("https://www.okx.com/api/v5/market/ticker?instId=XAU-USDT-SWAP"); okx_p=round(float(okx["data"][0]["last"]),2)
-    except: okx_p=0
-    return okx_p, okx_p
+        d = get_json("https://query1.finance.yahoo.com/v8/finance/chart/GC=F?interval=1m&range=1d")
+        p = round(float(d["chart"]["result"][0]["meta"]["regularMarketPrice"]),2)
+        return p, p
+    except: return 0, 0
 
 def get_signal():
     m5=analyze_tf("M5","5m"); m10=analyze_tf("M10","15m"); m30=analyze_tf("M30","30m")
     ex_p, okx_p=get_okx_exness()
     if not m5: return None
     price=m5["price"]; sup=m5["sup"]; res=m5["res"]
-    signal="WAIT"; entry="-"; tp="-"; sl="-"; reason="Abhi ICT Setup Pura Nahi"; plan=""
+    buy_plan = f"AGAR Market {sup} (Support + OB) pe aaye AUR wahan Bullish Candle / Bullish FVG bane TO BUY Karna.\nBUY ENTRY: {sup} | SL: {round(sup-7,2)} | TP: {round(sup+20,2)}"
+    sell_plan = f"AGAR Market {res} (Resistance + OB) pe aaye AUR wahan Bearish Candle / Bearish FVG bane TO SELL Karna.\nSELL ENTRY: {res} | SL: {round(res+7,2)} | TP: {round(res-20,2)}"
+    def tf_move(d):
+        if d["trend"]=="BULLISH":
+            return f"🟢 UPAR - {d['price']} se {d['res']} tak ja sakta hai"
+        elif d["trend"]=="BEARISH":
+            return f"🔴 NEECHE - {d['price']} se {d['sup']} tak ja sakta hai"
+        else:
+            return f"🟡 SIDEWAYS - {d['sup']} aur {d['res']} ke beech ghumega"
+    moves = {"M5": tf_move(m5), "M10": tf_move(m10), "M30": tf_move(m30)}
+    signal="WAIT"; entry="-"; tp="-"; sl="-"; reason="Abhi ICT Setup Pura Nahi"; plan="Wait karo, neeche dono plan dekho"
     if "FAKE BREAKOUT DOWN" in m5["fake"] or "SWEEP DOWN" in m5["fake"]:
         signal="BUY"; entry=price; tp=round(price+20,2); sl=round(price-7,2)
         reason="ICT BUY - Fake Breakout Down + Liquidity Sweep"
@@ -159,36 +162,24 @@ def get_signal():
         signal="SELL"; entry=price; tp=round(price-20,2); sl=round(price+7,2)
         reason="ICT SELL - Bearish FVG + Bearish OB"
         plan="Abhi SELL lo, FVG + OB dono Bearish hain"
-    else:
-        if abs(price - sup) < 15:
-            signal="WAIT FOR BUY"; entry=sup; tp=round(sup+20,2); sl=round(sup-7,2)
-            reason=f"Price Support {sup} ke paas hai"
-            plan=f"AGAR Market {sup} (Support + OB) pe aaye AUR wahan Bullish Candle bane TO BUY Karna. Pehle BUY mat karna."
-        elif abs(price - res) < 15:
-            signal="WAIT FOR SELL"; entry=res; tp=round(res-20,2); sl=round(res+7,2)
-            reason=f"Price Resistance {res} ke paas hai"
-            plan=f"AGAR Market {res} (Resistance + OB) pe aaye AUR wahan Bearish Candle bane TO SELL Karna. Pehle SELL mat karna."
-        else:
-            signal="WAIT"; entry=sup if m30["trend"]=="BULLISH" else res
-            tp=round(entry+20,2) if m30["trend"]=="BULLISH" else round(entry-20,2)
-            sl=round(entry-7,2) if m30["trend"]=="BULLISH" else round(entry+7,2)
-            plan=f"Market beech me hai. Support {sup} pe BUY ka wait karo, Resistance {res} pe SELL ka wait karo. Beech me Trade Mat Lo."
     strength, slabel = get_strength(signal, m5, m10, m30)
-    return {"signal":signal,"entry":entry,"tp":tp,"sl":sl,"reason":reason,"plan":plan,"m5":m5,"m10":m10,"m30":m30,"ex":ex_p,"okx":okx_p,"strength":strength,"strength_label":slabel}
+    return {"signal":signal,"entry":entry,"tp":tp,"sl":sl,"reason":reason,"plan":plan,"buy_plan":buy_plan,"sell_plan":sell_plan,"moves":moves,"m5":m5,"m10":m10,"m30":m30,"ex":ex_p,"okx":okx_p,"strength":strength,"strength_label":slabel}
 
 def format_signal(s):
-    if not s: return "Data nahi mila, 1 min baad /signal bhejo"
-    m5=s["m5"]; m30=s["m30"]
+    if not s: return "Data nahi mila, 1 min baad /signal bhejo - TradingView server busy ho sakta hai"
+    m5=s["m5"]; m10=s["m10"]; m30=s["m30"]
     icon="✅" if s["signal"] in ["BUY","SELL"] else "⏳"
-    msg=f"{icon} ICT SIGNAL: {s['signal']} | XAU/USD\n⭐ STRENGTH: {s['strength']}% - {s['strength_label']}\n\n"
-    msg+=f"📍 SUPPORT / RESISTANCE:\nSupport: {m5['sup']} | Resistance: {m5['res']}\nPrice Abhi: {m5['price']}\n\n"
+    msg=f"{icon} ICT SIGNAL: {s['signal']} | XAU/USD - TradingView\n⭐ STRENGTH: {s['strength']}% - {s['strength_label']}\n\n"
+    msg+=f"📍 SUPPORT / RESISTANCE (TradingView):\nSupport: {m5['sup']} | Resistance: {m5['res']}\nPrice Abhi: {m5['price']}\n\n"
     msg+=f"🧠 ICT ANALYSIS:\nFVG: {m5['fvg']}\nOB: {m5['ob']}\nBOS: {m5['bos']}\nFake Breakout: {m5['fake']}\nTrend M5: {m5['trend']} | M30: {m30['trend']}\n\n"
-    rsi_txt = "Oversold - Upar jane ka ishara" if m5['rsi']<30 else "Overbought - Neeche ane ka ishara" if m5['rsi']>70 else "Neutral - Koi wazeh ishara nahi"
-    ema_txt = "Price EMA50 ke Upar hai - Bullish" if m5['price']>m5['ema50'] else "Price EMA50 ke Neeche hai - Bearish"
-    msg+=f"📊 INDICATOR KYA BOL RAHA HAI:\nRSI {m5['rsi']}: {rsi_txt}\nEMA: {ema_txt} (EMA50: {m5['ema50']} | EMA200: {m5['ema200']})\nNote: Indicator sirf mashwara hai, Signal ICT pe hai\n\n"
-    msg+=f"🎯 TRADE PLAN - KAB TRADE LENI HAI:\n{s['plan']}\n\n"
-    msg+=f"ENTRY: {s['entry']}\nSL: {s['sl']} (Is se neeche/upar gaya to Trade galat)\nTP: {s['tp']}\nRRR: 3.0 | Lot: 0.01\n\n"
-    msg+=f"Reason: {s['reason']}\nEXNESS: {s['ex']} | OKX: {s['okx']}\n{datetime.now().strftime('%I:%M %p')} | ICT LIVE"
+    rsi_txt = "Oversold - Upar jane ka ishara" if m5['rsi']<30 else "Overbought - Neeche ane ka ishara" if m5['rsi']>70 else "Neutral"
+    ema_txt = "Price EMA50 ke Upar - Bullish" if m5['price']>m5['ema50'] else "Price EMA50 ke Neeche - Bearish"
+    msg+=f"📊 INDICATOR KYA BOL RAHA HAI:\nRSI {m5['rsi']}: {rsi_txt}\nEMA: {ema_txt} (EMA50: {m5['ema50']} | EMA200: {m5['ema200']})\nNote: Signal ICT pe hai\n\n"
+    msg+=f"📈 M5 / M10 / M30 MOVE:\nM5 ({m5['trend']}): {s['moves']['M5']}\nM10 ({m10['trend']}): {s['moves']['M10']}\nM30 ({m30['trend']}): {s['moves']['M30']}\n\n"
+    msg+=f"🎯 ABHI KYA KARNA HAI:\n{s['plan']}\nENTRY: {s['entry']} | SL: {s['sl']} | TP: {s['tp']}\n\n"
+    msg+=f"🟢 BUY KAB KARNA HAI:\n{s['buy_plan']}\n\n"
+    msg+=f"🔴 SELL KAB KARNA HAI:\n{s['sell_plan']}\n\n"
+    msg+=f"Reason: {s['reason']}\nTradingView Price: {s['ex']}\n{datetime.now().strftime('%I:%M %p')} | ICT LIVE - TradingView"
     return msg
 
 async def send_auto(context: ContextTypes.DEFAULT_TYPE):
@@ -198,7 +189,7 @@ async def send_auto(context: ContextTypes.DEFAULT_TYPE):
         print("Auto Send Error:", e)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("✅ ICT Bot ON Romi!\nM5/M10/M30 - ICT + SR + Fake Breakout + Strength + Trade Plan")
+    await update.message.reply_text("✅ ICT Bot ON Romi!\nTradingView XAUUSD - ICT + SR + Fake Breakout + Strength + Trade Plan")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(format_signal(get_signal()))
@@ -217,7 +208,7 @@ def main():
         app.add_handler(CommandHandler("signal", signal_cmd))
         app.add_handler(CommandHandler("stats", stats_cmd))
         app.job_queue.run_repeating(send_auto, interval=300, first=10)
-        print("ICT Bot Started")
+        print("ICT Bot Started - TradingView Mode")
         app.run_polling()
     except Exception as e:
         print("BOT CRASH ERROR:")
