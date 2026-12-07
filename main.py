@@ -1,5 +1,4 @@
 import os
-import asyncio
 import random
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
@@ -32,8 +31,8 @@ def calculate_confidence(m5, m10, m15, fake, news):
     return 85, "STRONG - 80%+ Trade Lo"
 
 def get_bias():
-    # Ye tumhara asal logic yahan aayega
-    # Abhi demo ke liye random - tum apna M5/M10/M15 wala logic yahan daalo
+    # Yahan tumhara asal M5/M10/M15 wala logic aayega
+    # Abhi demo ke liye random hai
     return random.choice(["BUY", "SELL", "NO"])
 
 async def scan_and_send(context: ContextTypes.DEFAULT_TYPE):
@@ -48,7 +47,6 @@ async def scan_and_send(context: ContextTypes.DEFAULT_TYPE):
         fake = random.choice(["NO", "NO", "NO", "YES"])
         news = random.choice(["LOW", "LOW", "HIGH"])
 
-        # Agar teeno alag hain to WAIT dikhao
         if m5 == m10 == m15 and m5 != "NO":
             conf, label = calculate_confidence(m5, m10, m15, fake, news)
             if conf >= 80:
@@ -56,7 +54,6 @@ async def scan_and_send(context: ContextTypes.DEFAULT_TYPE):
             else:
                 msg += f"⏳ *{pair}* - WAIT {m5} BIAS {conf}%\n"
         else:
-            # Demo bias - jaisa tumhari photo me tha
             bias = random.choice(["BUY", "SELL"])
             pct = random.randint(52, 58)
             msg += f"⏳ *{pair}* - WAIT {bias} BIAS {pct}%\n"
@@ -77,17 +74,15 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         "Wait karo, signal aata hai...",
         parse_mode="Markdown"
     )
-    # Pehle se job chal rahi ho to band karo
     for job in context.job_queue.jobs():
         job.schedule_removal()
-    # Har 60 sec me scan
     context.job_queue.run_repeating(scan_and_send, interval=60, first=5, data=chat_id)
 
-async def main():
+def main():
     app = Application.builder().token(TOKEN).build()
     app.add_handler(CommandHandler("start", start))
     print("Bot Started")
-    await app.run_polling()
+    app.run_polling()
 
 if __name__ == "__main__":
-    asyncio.run(main())
+    main()
