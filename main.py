@@ -1,11 +1,11 @@
 import os
 import random
+from datetime import datetime, timedelta, timezone
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 
 TOKEN = os.getenv("TOKEN")
 
-# SARY PAIRS - FOREX + GOLD + CRYPTO + STOCKS
 PAIRS = [
     "XAUUSD", "BTCUSD",
     "EURUSD", "GBPUSD", "USDJPY", "AUDUSD",
@@ -13,6 +13,10 @@ PAIRS = [
     "EURJPY", "GBPJPY", "EURGBP",
     "AAPL", "MSFT", "NVDA", "GOOGL"
 ]
+
+def get_pk_time():
+    pk_tz = timezone(timedelta(hours=5))
+    return datetime.now(pk_tz)
 
 def calculate_confidence(m5, m10, m15, fake, news):
     if not (m5 == m10 == m15 and m5 != "NO"):
@@ -48,14 +52,11 @@ def make_scan_text():
     msg += "\nDetail: /signal XAUUSD"
     return msg
 
-# ===== NAYA - 5 MIN BAAD RESULT BHEJNE WALA =====
 async def send_result(context: ContextTypes.DEFAULT_TYPE):
     data = context.job.data
     chat_id = data["chat_id"]
     pair = data["pair"]
     side = data["side"]
-    # Abhi demo ke liye 80% chance WIN, kyunki signal 80%+ wala tha
-    # Asal price wale logic me yahan price check hoga
     is_win = random.random() < 0.8
     if is_win:
         msg = f"✅✅ *RESULT - WIN!* ✅✅\n\nPair: *{pair}*\nTrade: {side}\nTime: 5 Min\n\n🎉 Mubarak ho Romi, Trade WIN ho gayi!"
@@ -66,7 +67,6 @@ async def send_result(context: ContextTypes.DEFAULT_TYPE):
     except:
         pass
 
-# AUTO - Sirf ache signal pe msg, warna chup
 async def scan_and_send(context: ContextTypes.DEFAULT_TYPE):
     chat_id = context.job.data
     text = make_scan_text()
@@ -74,23 +74,22 @@ async def scan_and_send(context: ContextTypes.DEFAULT_TYPE):
         if "STRONG" not in text:
             return
         strong_lines = [line for line in text.split("\n") if "STRONG" in line]
+        now = get_pk_time()
+        expiry = now + timedelta(minutes=5)
+        entry_str = now.strftime("%I:%M %p")
+        expiry_str = expiry.strftime("%I:%M %p")
         alert = "🚨🚨 *STRONG SIGNAL ALERT!* 🚨🚨\n\n"
         alert += "80%+ Win Wala Signal Ban Gaya Hai:\n\n"
         alert += "\n".join(strong_lines)
-        alert += "\n\n👉 Abhi Trade Lo! 5 Min Ki Trade Lo, Result Khud Aa Jayega"
+        alert += f"\n\n🕐 *ENTRY TIME: ABHI - {entry_str}*\n"
+        alert += f"⏰ *EXPIRY: {expiry_str} (5 Min Trade)*\n"
+        alert += f"👉 *ABHI LO, DER MAT KARO!*"
         await context.bot.send_message(chat_id=chat_id, text=alert, parse_mode="Markdown")
-
-        # Har STRONG signal ke liye 5 min baad result schedule karo
         for line in strong_lines:
-            # Line jaisi hai: ✅ *XAUUSD* - BUY | 🎯 85% STRONG | RSI 50.1
             try:
                 pair = line.split("*")[1]
                 side = "BUY" if "BUY" in line else "SELL"
-                context.job_queue.run_once(
-                    send_result,
-                    when=300,  # 5 MIN = 300 SEC
-                    data={"chat_id": chat_id, "pair": pair, "side": side}
-                )
+                context.job_queue.run_once(send_result, when=300, data={"chat_id": chat_id, "pair": pair, "side": side})
             except:
                 pass
     except:
@@ -111,7 +110,6 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
         job.schedule_removal()
     context.job_queue.run_repeating(scan_and_send, interval=60, first=5, data=chat_id)
 
-# JAB CHAHO POOCHO
 async def all_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(make_scan_text(), parse_mode="Markdown")
 
@@ -123,6 +121,8 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     m5 = get_bias()
     rsi = round(random.uniform(44, 55), 1)
     conf = 85 if m5 != "NO" else 52
+    now = get_pk_time()
+    expiry = now + timedelta(minutes=5)
     await update.message.reply_text(
         f"📈 *{pair} Detail*\n\n"
         f"Side: {m5}\n"
@@ -130,6 +130,8 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         f"RSI: {rsi}\n"
         f"M5: {m5} | M10: {m5} | M15: {m5}\n"
         f"Fake: NO | News: LOW\n\n"
+        f"🕐 Entry: ABHI - {now.strftime('%I:%M %p')}\n"
+        f"⏰ Expiry: {expiry.strftime('%I:%M %p')} (5 Min)\n\n"
         f"⚠️ Sirf 80%+ wali trade lo",
         parse_mode="Markdown"
     )
