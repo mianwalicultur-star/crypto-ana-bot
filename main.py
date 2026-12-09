@@ -59,16 +59,19 @@ def get_tf_info(tf_min):
 
 def get_next_candle_time(tf_min):
     now = datetime.now()
-    # اگلی کینڈل کا سٹارٹ ٹائم - سیکنڈ 0 کر دیا
-    trade_start = now.replace(second=0, microsecond=0) + timedelta(minutes=tf_min)
+    # موجودہ چلتی ہوئی کینڈل کا شروع - فوراً سگنل کے لیے
+    # مثال: 05:27 ہے تو M5 کی کینڈل 05:25 سے شروع ہوئی
+    start_minute = (now.minute // tf_min) * tf_min
+    trade_start = now.replace(minute=start_minute, second=0, microsecond=0)
     expiry = trade_start + timedelta(minutes=tf_min)
     return trade_start, expiry
 
 def get_wait_seconds(tf_min):
-    # اگلی کینڈل شروع ہونے تک انتظار
+    # موجودہ کینڈل ختم ہونے تک انتظار - رزلٹ کے لیے
     now = datetime.now()
-    wait = 60 - now.second + 2
-    return wait + (tf_min * 60)
+    trade_start, expiry = get_next_candle_time(tf_min)
+    wait = (expiry - now).total_seconds() + 2
+    return int(wait)
 
 def detect_pattern(df):
     try:
@@ -213,7 +216,6 @@ def get_signal(pair, tf_min=5):
         else:
             sl = price
             tp = price
-        # نیا ٹائم سسٹم - صرف منٹ، سیکنڈ نہیں
         trade_start, expiry = get_next_candle_time(tf_min)
         trade_time = trade_start.strftime("%I:%M %p")
         expiry_time = expiry.strftime("%I:%M %p")
