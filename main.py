@@ -1,12 +1,14 @@
-import os, threading
+import os, threading, asyncio
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
+from zoneinfo import ZoneInfo
 from telegram import Update
 from telegram.ext import Application, CommandHandler, ContextTypes
 import yfinance as yf
 import pandas as pd
 
 TOKEN = os.getenv("TOKEN")
+PKT = ZoneInfo("Asia/Karachi")
 
 YAHOO_MAP = {
     "XAUUSD": "GC=F", "XAGUSD": "SI=F",
@@ -58,17 +60,20 @@ def get_tf_info(tf_min):
     return "5m", "M5"
 
 def get_next_candle_time(tf_min):
-    now = datetime.now()
-    # موجودہ چلتی ہوئی کینڈل کا شروع - فوراً سگنل کے لیے
-    # مثال: 05:27 ہے تو M5 کی کینڈل 05:25 سے شروع ہوئی
-    start_minute = (now.minute // tf_min) * tf_min
-    trade_start = now.replace(minute=start_minute, second=0, microsecond=0)
+    now = datetime.now(PKT)
+    # اگلے منٹ کے شروع کا ٹائم - 11:02:40 ہے تو 11:03:00 بنے گا
+    trade_start = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
     expiry = trade_start + timedelta(minutes=tf_min)
     return trade_start, expiry
 
+async def wait_for_next_minute():
+    now = datetime.now(PKT)
+    wait = 60 - now.second + 1
+    if wait > 0:
+        await asyncio.sleep(wait)
+
 def get_wait_seconds(tf_min):
-    # موجودہ کینڈل ختم ہونے تک انتظار - رزلٹ کے لیے
-    now = datetime.now()
+    now = datetime.now(PKT)
     trade_start, expiry = get_next_candle_time(tf_min)
     wait = (expiry - now).total_seconds() + 2
     return int(wait)
@@ -244,7 +249,8 @@ async def all_cmd(update, context):
                 tf_min = 5
         except:
             tf_min = 5
-    await update.message.reply_text("REAL Scan ho raha hai...")
+    await update.message.reply_text("REAL Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
+    await wait_for_next_minute()
     msg = "REAL SCAN " + "M" + str(tf_min) + "\n\n"
     sigs = []
     for p in PAIRS:
@@ -270,7 +276,8 @@ async def otc_cmd(update, context):
                 tf_min = 5
         except:
             tf_min = 5
-    await update.message.reply_text("OTC Scan ho raha hai...")
+    await update.message.reply_text("OTC Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
+    await wait_for_next_minute()
     msg = "OTC SCAN " + "M" + str(tf_min) + "\nProxy Price\n\n"
     sigs = []
     for p in OTC_PAIRS:
@@ -300,6 +307,8 @@ async def signal_cmd(update, context):
                 tf_min = 5
         except:
             tf_min = 5
+    await update.message.reply_text("Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
+    await wait_for_next_minute()
     d = get_signal(pair, tf_min)
     if not d:
         await update.message.reply_text("Data nahi mila")
