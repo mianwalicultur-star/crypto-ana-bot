@@ -3,14 +3,13 @@ from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
 from telegram import Update
-from telegram.ext import Application, CommandHandler, ContextTypes
+from telegram.ext import Application, CommandHandler, MessageHandler, filters, ContextTypes
 import yfinance as yf
 import pandas as pd
 
 TOKEN = os.getenv("TOKEN")
 PKT = ZoneInfo("Asia/Karachi")
 
-# WINRATE FILE ME SAVE - RESTART PE BHI 0 NAHI HOGA
 WINS_FILE = "wins.json"
 def load_wins():
     try:
@@ -30,6 +29,32 @@ def save_wins():
         pass
 
 wins_real, losses_real, wins_otc, losses_otc = load_wins()
+
+def get_symbol(pair):
+    p = pair.upper().replace("-OTC", "").strip()
+    forex = ["EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","NZDUSD","EURGBP","EURJPY","GBPJPY","GBPCHF","USDCHF","EURCHF","AUDJPY","AUDCAD","AUDCHF","AUDNZD","CADJPY","CADCHF","CHFJPY","EURAUD","EURCAD","EURNZD","GBPAUD","GBPCAD","GBPNZD","NZDCAD","NZDCHF","NZDJPY","USDNOK","USDSEK","USDMXN","USDZAR","EURTRY","USDTRY"]
+    if p in forex:
+        return p + "=X"
+    if p == "XAUUSD":
+        return "GC=F"
+    if p == "XAGUSD":
+        return "SI=F"
+    if p == "BTCUSD":
+        return "BTC-USD"
+    if p == "ETHUSD":
+        return "ETH-USD"
+    if p in ["US30","DJI"]:
+        return "^DJI"
+    if p in ["US100","NAS100"]:
+        return "^IXIC"
+    if p in ["US500","SPX500"]:
+        return "^GSPC"
+    if len(p) == 6:
+        return p + "=X"
+    return p
+
+def is_otc_pair(pair):
+    return "-OTC" in pair.upper()
 
 YAHOO_MAP = {
     "XAUUSD": "GC=F", "XAGUSD": "SI=F",
@@ -110,8 +135,9 @@ def detect_pattern(df):
 
 def get_signal(pair, tf_min=5):
     try:
-        is_otc = pair in OTC_MAP
-        symbol = OTC_MAP[pair] if is_otc else YAHOO_MAP.get(pair, pair)
+        pair = pair.upper().strip()
+        is_otc = is_otc_pair(pair)
+        symbol = get_symbol(pair)
         interval, tf_name = get_tf_info(tf_min)
         df = yf.download(symbol, period="2d", interval=interval, progress=False, auto_adjust=True)
         if df.empty or len(df) < 50:
@@ -179,7 +205,7 @@ def get_signal(pair, tf_min=5):
         return None
 
 async def start(update, context):
-    txt = "BOT ON\n\nREAL:\n/all - Real M5\n/all 1 - Real M1\n/all 15 - Real M15\n\nOTC:\n/otc - OTC M5\n/otc 1 - OTC M1\n/otc 15 - OTC M15\n\n/signal XAUUSD 5\n/signal EURUSD-OTC 1\n/winrate - Real\n/winrateotc - OTC"
+    txt = "BOT ON\n\nREAL:\n/all - Real M5\n/all 1 - Real M1\n/all 15 - Real M15\n\nOTC:\n/otc - OTC M5\n/otc 1 - OTC M1\n/otc 15 - OTC M15\n\n/signal XAUUSD 5\n/signal EURUSD-OTC 1\n/winrate - Real\n/winrateotc - OTC\n\nPIC WALA:\nSignal ke baad Pocket Option ka screenshot bhejo + Caption me likho:\nXAUUSD BUY GREEN\nBot batayega APPLY HOGA ya NAHI"
     await update.message.reply_text(txt)
 
 async def all_cmd(update, context):
@@ -209,8 +235,6 @@ async def all_cmd(update, context):
     if sigs:
         if context.job_queue:
             context.job_queue.run_once(check_real_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
-        else:
-            await update.message.reply_text("JobQueue nahi chal raha! requirements me python-telegram-bot[job-queue] likho")
 
 async def otc_cmd(update, context):
     tf_min = 5
@@ -239,8 +263,6 @@ async def otc_cmd(update, context):
     if sigs:
         if context.job_queue:
             context.job_queue.run_once(check_otc_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
-        else:
-            await update.message.reply_text("JobQueue nahi chal raha! requirements me python-telegram-bot[job-queue] likho")
 
 async def signal_cmd(update, context):
     if not context.args:
@@ -268,6 +290,71 @@ async def signal_cmd(update, context):
     if context.job_queue:
         if d["is_otc"]: context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
         else: context.job_queue.run_once(check_real_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
+
+# POCKET OPTION SCREENSHOT CHECK - SIGNAL KE BAAD WALA
+async def photo_trade(update, context):
+    caption = ""
+    if update.message.caption:
+        caption = update.message.caption.upper().strip()
+    if not caption:
+        await update.message.reply_text("Pocket Option wala screenshot bhejo + Caption me likho:\nXAUUSD BUY GREEN\nYa\nEURUSD-OTC SELL RED")
+        return
+    parts = caption.split()
+    pair = parts[0]
+    user_side = ""
+    pocket_candle = ""
+    tf_min = 5
+    for p in parts[1:]:
+        if p in ["BUY", "SELL"]:
+            user_side = p
+        if p in ["GREEN", "RED"]:
+            pocket_candle = p
+        if p.isdigit():
+            try:
+                tf_min = int(p)
+                if tf_min not in [1, 5, 15]: tf_min = 5
+            except: pass
+    await update.message.reply_text(f"{pair} ka Pocket Option wala screenshot mil gaya, check kar raha hun signal wahan Apply hoga ya nahi...")
+    d = get_signal(pair, tf_min)
+    if not d:
+        await update.message.reply_text(f"{pair} ka data nahi mila, pair sahi likho."); return
+    if d["conf"] >= 80:
+        strength = "STRONG ✅"
+    elif d["conf"] >= 65:
+        strength = "MEDIUM ⚠️"
+    else:
+        strength = "WEAK ❌"
+    tag = "OTC" if d["is_otc"] else "REAL"
+    txt = f"POCKET OPTION CHECK - {tag} {pair}\n\n"
+    txt += f"Bot ka Signal: {d['side']} | {d['conf']}% {strength}\n"
+    if user_side:
+        txt += f"Aap ka Signal: {user_side}\n"
+    if pocket_candle:
+        txt += f"Pocket Option Last Candle: {pocket_candle}\n"
+    txt += f"Bot ki Last Candle: {d['candle_color']}\n"
+    txt += f"Pattern: {d['pattern_msg']}\n\n"
+    side_match = (user_side == d["side"]) if user_side else True
+    candle_match = (pocket_candle == d["candle_color"]) if pocket_candle else True
+    strong = d["conf"] >= 80
+    if side_match and candle_match and strong:
+        txt += "RESULT: APPLY HOGA ✅\nTeeno cheezein match ho gayin, TRADE LO\n\n"
+    elif not side_match:
+        txt += "RESULT: APPLY NAHI HOGA ❌\nWajah: Aap wala signal meri strategy se ulta hai\n\n"
+    elif not candle_match:
+        txt += "RESULT: APPLY NAHI HOGA ❌\nWajah: Pocket Option ki candle meri wali se alag hai, WAIT karo\n\n"
+    elif not strong:
+        txt += f"RESULT: APPLY NAHI HOGA ❌\nWajah: Signal WEAK hai, sirf {d['conf']}% hai\n\n"
+    else:
+        txt += "RESULT: WAIT KARO ⚠️\n\n"
+    txt += f"Trade Time: {d['trade_time']}\nExpiry Time: {d['expiry_time']}\nTimeframe: {d['tf_name']}\n\n"
+    txt += f"Entry: {round(d['price'], 4)}\nTP: {round(d['tp'], 4)}\nSL: {round(d['sl'], 4)}\n\n"
+    txt += f"Reason: {d['reason']}"
+    await update.message.reply_text(txt)
+    if d["conf"] >= 80 and side_match and candle_match and context.job_queue:
+        if d["is_otc"]:
+            context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
+        else:
+            context.job_queue.run_once(check_real_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
 
 async def winrate_cmd(update, context):
     total = wins_real + losses_real
@@ -340,7 +427,7 @@ async def check_otc_results(context):
     await context.bot.send_message(chat_id=context.job.chat_id, text=msg)
 
 async def help_cmd(update, context):
-    await update.message.reply_text("/all - Real\n/otc 1 - OTC M1\n/otc 5 - OTC M5\n/signal EURUSD-OTC 1")
+    await update.message.reply_text("/all - Real\n/otc 1 - OTC M1\n/otc 5 - OTC M5\n/signal EURUSD-OTC 1\nPic bhejo + XAUUSD BUY GREEN likho")
 
 def run_web():
     port = int(os.getenv("PORT", 10000))
@@ -360,6 +447,7 @@ def main():
     app.add_handler(CommandHandler("winrate", winrate_cmd))
     app.add_handler(CommandHandler("winrateotc", winrate_otc_cmd))
     app.add_handler(CommandHandler("help", help_cmd))
+    app.add_handler(MessageHandler(filters.PHOTO, photo_trade))
     print("Bot Started")
     app.run_polling()
 
