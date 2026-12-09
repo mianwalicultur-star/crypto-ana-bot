@@ -149,14 +149,17 @@ def get_signal(pair, tf_min=5):
         sweep_bull = float(low.iloc[-2]) < support and price > support
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
         pattern, pat_side, pat_score = detect_pattern(df)
+        # SIRF LAST MINUTE WALI CANDLE - JO BAND HO CHUKI HAI
         last_open = float(df['Open'].iloc[-2])
         last_close = float(df['Close'].iloc[-2])
         if last_close > last_open:
             candle_color = "GREEN"
-            candle_msg = "Yeh wali candle GREEN hai, is pe BUY lo"
+            candle_msg = "Pichli wali candle GREEN band hui hai"
         else:
             candle_color = "RED"
-            candle_msg = "Yeh wali candle RED hai, is pe SELL lo"
+            candle_msg = "Pichli wali candle RED band hui hai"
+        pattern_msg = pattern + " wali candle bani hai"
+        confirm_msg = "Pocket Option me check karo, agar wahan bhi yahi wali candle last bani hai tab hi entry lo, warna mat lo"
         entry_msg = "Yeh wali candle last bani hai, jab yeh band ho jaye tab entry lo"
         bull = 50
         bear = 50
@@ -199,7 +202,6 @@ def get_signal(pair, tf_min=5):
             bull += 5
         else:
             bear += 5
-        # SIRF STRONG - 80%+ CONFIRM
         if bull >= 80 and bull > bear:
             side = "BUY"
             conf = min(95, bull)
@@ -233,6 +235,7 @@ def get_signal(pair, tf_min=5):
             "tf_min": tf_min, "tf_name": tf_name,
             "trade_time": trade_time, "expiry_time": expiry_time,
             "candle_color": candle_color, "candle_msg": candle_msg,
+            "pattern_msg": pattern_msg, "confirm_msg": confirm_msg,
             "entry_msg": entry_msg
         }
     except Exception as e:
@@ -264,9 +267,11 @@ async def all_cmd(update, context):
         if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
             continue
         found = True
-        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
+        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + "\n"
+        msg += "Pattern: " + d["pattern_msg"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
         msg += d["candle_msg"] + "\n"
+        msg += d["confirm_msg"] + "\n"
         msg += d["entry_msg"] + "\n"
         msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
         sigs.append(d)
@@ -299,9 +304,11 @@ async def otc_cmd(update, context):
         if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
             continue
         found = True
-        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
+        msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + "\n"
+        msg += "Pattern: " + d["pattern_msg"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
         msg += d["candle_msg"] + "\n"
+        msg += d["confirm_msg"] + "\n"
         msg += d["entry_msg"] + "\n"
         msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
         sigs.append(d)
@@ -340,8 +347,9 @@ async def signal_cmd(update, context):
     txt += "Timeframe: " + d["tf_name"] + "\n"
     txt += "Side: " + d["side"] + "\n"
     txt += "Conf: " + str(d["conf"]) + "% " + d["status"] + "\n"
-    txt += "Pattern: " + d["pattern"] + "\n"
+    txt += "Pattern: " + d["pattern_msg"] + "\n"
     txt += d["candle_msg"] + "\n"
+    txt += d["confirm_msg"] + "\n"
     txt += d["entry_msg"] + "\n"
     txt += "RSI: " + str(d["rsi"]) + "\n"
     txt += "Entry: " + str(round(d["price"], 4)) + "\n"
