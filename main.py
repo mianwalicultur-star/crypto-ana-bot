@@ -61,7 +61,6 @@ def get_tf_info(tf_min):
 
 def get_next_candle_time(tf_min):
     now = datetime.now(PKT)
-    # اگلے منٹ کے شروع کا ٹائم - 11:02:40 ہے تو 11:03:00 بنے گا
     trade_start = now.replace(second=0, microsecond=0) + timedelta(minutes=1)
     expiry = trade_start + timedelta(minutes=tf_min)
     return trade_start, expiry
@@ -150,6 +149,15 @@ def get_signal(pair, tf_min=5):
         sweep_bull = float(low.iloc[-2]) < support and price > support
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
         pattern, pat_side, pat_score = detect_pattern(df)
+        last_open = float(df['Open'].iloc[-2])
+        last_close = float(df['Close'].iloc[-2])
+        if last_close > last_open:
+            candle_color = "GREEN"
+            candle_msg = "Yeh wali candle GREEN hai, is pe BUY lo"
+        else:
+            candle_color = "RED"
+            candle_msg = "Yeh wali candle RED hai, is pe SELL lo"
+        entry_msg = "Yeh wali candle last bani hai, jab yeh band ho jaye tab entry lo"
         bull = 50
         bear = 50
         reasons = []
@@ -191,6 +199,7 @@ def get_signal(pair, tf_min=5):
             bull += 5
         else:
             bear += 5
+        # SIRF STRONG - 80%+ CONFIRM
         if bull >= 80 and bull > bear:
             side = "BUY"
             conf = min(95, bull)
@@ -199,14 +208,6 @@ def get_signal(pair, tf_min=5):
             side = "SELL"
             conf = min(95, bear)
             status = "STRONG"
-        elif bull >= 65 and bull > bear:
-            side = "BUY"
-            conf = bull
-            status = "MEDIUM"
-        elif bear >= 65 and bear > bull:
-            side = "SELL"
-            conf = bear
-            status = "MEDIUM"
         else:
             side = "WAIT"
             conf = 55
@@ -230,7 +231,9 @@ def get_signal(pair, tf_min=5):
             "reason": reason, "support": support, "resistance": resistance,
             "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc,
             "tf_min": tf_min, "tf_name": tf_name,
-            "trade_time": trade_time, "expiry_time": expiry_time
+            "trade_time": trade_time, "expiry_time": expiry_time,
+            "candle_color": candle_color, "candle_msg": candle_msg,
+            "entry_msg": entry_msg
         }
     except Exception as e:
         print("Error", pair, e)
@@ -253,16 +256,24 @@ async def all_cmd(update, context):
     await wait_for_next_minute()
     msg = "REAL SCAN " + "M" + str(tf_min) + "\n\n"
     sigs = []
+    found = False
     for p in PAIRS:
         d = get_signal(p, tf_min)
         if not d:
-            msg += p + " - No Data\n"
             continue
+        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
+            continue
+        found = True
         msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
-        if d["side"] != "WAIT":
-            sigs.append(d)
-    msg += "\nSirf 80%+ STRONG pe trade lo"
+        msg += d["candle_msg"] + "\n"
+        msg += d["entry_msg"] + "\n"
+        msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
+        sigs.append(d)
+    if not found:
+        msg += "Koi STRONG signal nahi hai, WAIT karo\n"
+    else:
+        msg += "Sirf STRONG pe trade lo"
     await update.message.reply_text(msg)
     if sigs and context.job_queue:
         context.job_queue.run_once(check_real_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
@@ -280,16 +291,24 @@ async def otc_cmd(update, context):
     await wait_for_next_minute()
     msg = "OTC SCAN " + "M" + str(tf_min) + "\nProxy Price\n\n"
     sigs = []
+    found = False
     for p in OTC_PAIRS:
         d = get_signal(p, tf_min)
         if not d:
-            msg += p + " - No Data\n"
             continue
+        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
+            continue
+        found = True
         msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + " | " + d["pattern"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
-        if d["side"] != "WAIT":
-            sigs.append(d)
-    msg += "\nSirf 80%+ STRONG pe trade lo"
+        msg += d["candle_msg"] + "\n"
+        msg += d["entry_msg"] + "\n"
+        msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
+        sigs.append(d)
+    if not found:
+        msg += "Koi STRONG signal nahi hai, WAIT karo\n"
+    else:
+        msg += "Sirf STRONG pe trade lo"
     await update.message.reply_text(msg)
     if sigs and context.job_queue:
         context.job_queue.run_once(check_otc_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
@@ -313,21 +332,26 @@ async def signal_cmd(update, context):
     if not d:
         await update.message.reply_text("Data nahi mila")
         return
+    if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
+        await update.message.reply_text(pair + " - Koi STRONG signal nahi hai, WAIT karo")
+        return
     tag = "OTC" if d["is_otc"] else "REAL"
     txt = tag + " DETAIL " + pair + "\n"
     txt += "Timeframe: " + d["tf_name"] + "\n"
     txt += "Side: " + d["side"] + "\n"
     txt += "Conf: " + str(d["conf"]) + "% " + d["status"] + "\n"
     txt += "Pattern: " + d["pattern"] + "\n"
+    txt += d["candle_msg"] + "\n"
+    txt += d["entry_msg"] + "\n"
     txt += "RSI: " + str(d["rsi"]) + "\n"
-    txt += "Entry: " + str(round(d["price"], 2)) + "\n"
-    txt += "SL: " + str(round(d["sl"], 2)) + "\n"
-    txt += "TP: " + str(round(d["tp"], 2)) + "\n"
+    txt += "Entry: " + str(round(d["price"], 4)) + "\n"
+    txt += "SL: " + str(round(d["sl"], 4)) + "\n"
+    txt += "TP: " + str(round(d["tp"], 4)) + "\n"
     txt += "Trade Time: " + d["trade_time"] + "\n"
     txt += "Expiry Time: " + d["expiry_time"] + "\n"
     txt += "Reason: " + d["reason"] + "\n"
     await update.message.reply_text(txt)
-    if d["side"] != "WAIT" and context.job_queue:
+    if context.job_queue:
         if d["is_otc"]:
             context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
         else:
