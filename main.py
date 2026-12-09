@@ -57,6 +57,19 @@ def get_tf_info(tf_min):
         return "15m", "M15"
     return "5m", "M5"
 
+def get_next_candle_time(tf_min):
+    now = datetime.now()
+    # اگلی کینڈل کا سٹارٹ ٹائم - سیکنڈ 0 کر دیا
+    trade_start = now.replace(second=0, microsecond=0) + timedelta(minutes=tf_min)
+    expiry = trade_start + timedelta(minutes=tf_min)
+    return trade_start, expiry
+
+def get_wait_seconds(tf_min):
+    # اگلی کینڈل شروع ہونے تک انتظار
+    now = datetime.now()
+    wait = 60 - now.second + 2
+    return wait + (tf_min * 60)
+
 def detect_pattern(df):
     try:
         o = df['Open']
@@ -200,10 +213,10 @@ def get_signal(pair, tf_min=5):
         else:
             sl = price
             tp = price
-        now = datetime.now()
-        expiry = now + timedelta(minutes=tf_min)
-        trade_time = now.strftime("%I:%M:%S %p")
-        expiry_time = expiry.strftime("%I:%M:%S %p")
+        # نیا ٹائم سسٹم - صرف منٹ، سیکنڈ نہیں
+        trade_start, expiry = get_next_candle_time(tf_min)
+        trade_time = trade_start.strftime("%I:%M %p")
+        expiry_time = expiry.strftime("%I:%M %p")
         return {
             "pair": pair, "side": side, "conf": int(conf),
             "status": status, "price": price, "rsi": round(rsi, 1),
@@ -244,7 +257,7 @@ async def all_cmd(update, context):
     msg += "\nSirf 80%+ STRONG pe trade lo"
     await update.message.reply_text(msg)
     if sigs and context.job_queue:
-        context.job_queue.run_once(check_real_results, tf_min*60, chat_id=update.effective_chat.id, data={"signals": sigs})
+        context.job_queue.run_once(check_real_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
 
 async def otc_cmd(update, context):
     tf_min = 5
@@ -270,7 +283,7 @@ async def otc_cmd(update, context):
     msg += "\nSirf 80%+ STRONG pe trade lo"
     await update.message.reply_text(msg)
     if sigs and context.job_queue:
-        context.job_queue.run_once(check_otc_results, tf_min*60, chat_id=update.effective_chat.id, data={"signals": sigs})
+        context.job_queue.run_once(check_otc_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
 
 async def signal_cmd(update, context):
     if not context.args:
@@ -305,9 +318,9 @@ async def signal_cmd(update, context):
     await update.message.reply_text(txt)
     if d["side"] != "WAIT" and context.job_queue:
         if d["is_otc"]:
-            context.job_queue.run_once(check_otc_one, tf_min*60, chat_id=update.effective_chat.id, data=d)
+            context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
         else:
-            context.job_queue.run_once(check_real_one, tf_min*60, chat_id=update.effective_chat.id, data=d)
+            context.job_queue.run_once(check_real_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
 
 async def winrate_cmd(update, context):
     total = wins_real + losses_real
