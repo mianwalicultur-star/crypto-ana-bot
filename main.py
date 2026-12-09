@@ -1,4 +1,4 @@
-import os, threading, asyncio
+import os, threading, asyncio, json
 from datetime import datetime, timedelta
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
@@ -10,6 +10,27 @@ import pandas as pd
 TOKEN = os.getenv("TOKEN")
 PKT = ZoneInfo("Asia/Karachi")
 
+# WINRATE FILE ME SAVE - RESTART PE BHI 0 NAHI HOGA
+WINS_FILE = "wins.json"
+def load_wins():
+    try:
+        if os.path.exists(WINS_FILE):
+            with open(WINS_FILE, "r") as f:
+                d = json.load(f)
+                return d.get("wins_real",0), d.get("losses_real",0), d.get("wins_otc",0), d.get("losses_otc",0)
+    except:
+        pass
+    return 0,0,0,0
+
+def save_wins():
+    try:
+        with open(WINS_FILE, "w") as f:
+            json.dump({"wins_real": wins_real, "losses_real": losses_real, "wins_otc": wins_otc, "losses_otc": losses_otc}, f)
+    except:
+        pass
+
+wins_real, losses_real, wins_otc, losses_otc = load_wins()
+
 YAHOO_MAP = {
     "XAUUSD": "GC=F", "XAGUSD": "SI=F",
     "EURUSD": "EURUSD=X", "GBPUSD": "GBPUSD=X",
@@ -20,30 +41,17 @@ YAHOO_MAP = {
     "USDCHF": "USDCHF=X", "EURCHF": "EURCHF=X",
     "BTCUSD": "BTC-USD", "ETHUSD": "ETH-USD",
 }
-
 OTC_MAP = {
-    "EURUSD-OTC": "EURUSD=X",
-    "GBPUSD-OTC": "GBPUSD=X",
-    "USDJPY-OTC": "USDJPY=X",
-    "AUDUSD-OTC": "AUDUSD=X",
-    "USDCAD-OTC": "USDCAD=X",
-    "NZDUSD-OTC": "NZDUSD=X",
-    "EURGBP-OTC": "EURGBP=X",
-    "EURJPY-OTC": "EURJPY=X",
-    "GBPJPY-OTC": "GBPJPY=X",
-    "XAUUSD-OTC": "GC=F",
-    "BTCUSD-OTC": "BTC-USD",
-    "ETHUSD-OTC": "ETH-USD",
-    "USDCHF-OTC": "USDCHF=X",
-    "EURCHF-OTC": "EURCHF=X",
+    "EURUSD-OTC": "EURUSD=X", "GBPUSD-OTC": "GBPUSD=X",
+    "USDJPY-OTC": "USDJPY=X", "AUDUSD-OTC": "AUDUSD=X",
+    "USDCAD-OTC": "USDCAD=X", "NZDUSD-OTC": "NZDUSD=X",
+    "EURGBP-OTC": "EURGBP=X", "EURJPY-OTC": "EURJPY=X",
+    "GBPJPY-OTC": "GBPJPY=X", "XAUUSD-OTC": "GC=F",
+    "BTCUSD-OTC": "BTC-USD", "ETHUSD-OTC": "ETH-USD",
+    "USDCHF-OTC": "USDCHF=X", "EURCHF-OTC": "EURCHF=X",
 }
-
 PAIRS = list(YAHOO_MAP.keys())
 OTC_PAIRS = list(OTC_MAP.keys())
-wins_real = 0
-losses_real = 0
-wins_otc = 0
-losses_otc = 0
 
 def get_rsi(close, period=14):
     delta = close.diff()
@@ -79,22 +87,13 @@ def get_wait_seconds(tf_min):
 
 def detect_pattern(df):
     try:
-        o = df['Open']
-        h = df['High']
-        l = df['Low']
-        c = df['Close']
-        o1 = float(o.iloc[-2])
-        c1 = float(c.iloc[-2])
-        o2 = float(o.iloc[-1])
-        c2 = float(c.iloc[-1])
-        h2 = float(h.iloc[-1])
-        l2 = float(l.iloc[-1])
-        body2 = abs(c2 - o2)
-        rng2 = h2 - l2
-        if rng2 <= 0:
-            rng2 = 0.001
-        up_wick = h2 - max(o2, c2)
-        low_wick = min(o2, c2) - l2
+        o = df['Open']; h = df['High']; l = df['Low']; c = df['Close']
+        o1 = float(o.iloc[-2]); c1 = float(c.iloc[-2])
+        o2 = float(o.iloc[-1]); c2 = float(c.iloc[-1])
+        h2 = float(h.iloc[-1]); l2 = float(l.iloc[-1])
+        body2 = abs(c2 - o2); rng2 = h2 - l2
+        if rng2 <= 0: rng2 = 0.001
+        up_wick = h2 - max(o2, c2); low_wick = min(o2, c2) - l2
         if c1 < o1 and c2 > o2 and o2 <= c1 and c2 >= o1:
             return "Bullish Engulfing", "BUY", 25
         if c1 > o1 and c2 < o2 and o2 >= c1 and c2 <= o1:
@@ -119,125 +118,62 @@ def get_signal(pair, tf_min=5):
             return None
         if isinstance(df.columns, pd.MultiIndex):
             df.columns = df.columns.get_level_values(0)
-        close = df['Close']
-        high = df['High']
-        low = df['Low']
+        close = df['Close']; high = df['High']; low = df['Low']
         price = float(close.iloc[-1])
         rsi = float(get_rsi(close).iloc[-1])
         ema20 = float(close.ewm(span=20).mean().iloc[-1])
         lookback = df.tail(25)
-        support = float(lookback['Low'].min())
-        resistance = float(lookback['High'].max())
+        support = float(lookback['Low'].min()); resistance = float(lookback['High'].max())
         atr = float((high - low).rolling(14).mean().iloc[-1])
         near_sup = abs(price - support) <= atr * 0.6
         near_res = abs(price - resistance) <= atr * 0.6
-        bull_fvg = False
-        bear_fvg = False
+        bull_fvg = False; bear_fvg = False
         for i in range(len(df)-10, len(df)-2):
-            c1h = float(high.iloc[i])
-            c1l = float(low.iloc[i])
-            c3h = float(high.iloc[i+2])
-            c3l = float(low.iloc[i+2])
-            if c1h < c3l and c1h <= price <= c3l:
-                bull_fvg = True
-            if c1l > c3h and c3h <= price <= c1l:
-                bear_fvg = True
-        prev_high = float(high.iloc[-6:-1].max())
-        prev_low = float(low.iloc[-6:-1].min())
-        bos_up = price > prev_high
-        bos_down = price < prev_low
+            c1h = float(high.iloc[i]); c1l = float(low.iloc[i])
+            c3h = float(high.iloc[i+2]); c3l = float(low.iloc[i+2])
+            if c1h < c3l and c1h <= price <= c3l: bull_fvg = True
+            if c1l > c3h and c3h <= price <= c1l: bear_fvg = True
+        prev_high = float(high.iloc[-6:-1].max()); prev_low = float(low.iloc[-6:-1].min())
+        bos_up = price > prev_high; bos_down = price < prev_low
         sweep_bull = float(low.iloc[-2]) < support and price > support
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
         pattern, pat_side, pat_score = detect_pattern(df)
-        # SIRF LAST MINUTE WALI CANDLE - JO BAND HO CHUKI HAI
-        last_open = float(df['Open'].iloc[-2])
-        last_close = float(df['Close'].iloc[-2])
+        last_open = float(df['Open'].iloc[-2]); last_close = float(df['Close'].iloc[-2])
         if last_close > last_open:
-            candle_color = "GREEN"
-            candle_msg = "Pichli wali candle GREEN band hui hai"
+            candle_color = "GREEN"; candle_msg = "Pichli wali candle GREEN band hui hai"
         else:
-            candle_color = "RED"
-            candle_msg = "Pichli wali candle RED band hui hai"
+            candle_color = "RED"; candle_msg = "Pichli wali candle RED band hui hai"
         pattern_msg = pattern + " wali candle bani hai"
         confirm_msg = "Pocket Option me check karo, agar wahan bhi yahi wali candle last bani hai tab hi entry lo, warna mat lo"
         entry_msg = "Yeh wali candle last bani hai, jab yeh band ho jaye tab entry lo"
-        bull = 50
-        bear = 50
-        reasons = []
-        if pat_side == "BUY":
-            bull += pat_score
-            reasons.append(pattern)
-        if pat_side == "SELL":
-            bear += pat_score
-            reasons.append(pattern)
-        if bull_fvg:
-            bull += 20
-            reasons.append("Bull FVG")
-        if bear_fvg:
-            bear += 20
-            reasons.append("Bear FVG")
-        if near_sup:
-            bull += 20
-            reasons.append("At Support")
-        if near_res:
-            bear += 20
-            reasons.append("At Resistance")
-        if bos_up:
-            bull += 15
-            reasons.append("BOS UP")
-        if bos_down:
-            bear += 15
-            reasons.append("BOS DOWN")
-        if sweep_bull:
-            bull += 15
-            reasons.append("Sweep UP")
-        if sweep_bear:
-            bear += 15
-            reasons.append("Sweep DOWN")
-        if rsi < 35:
-            bull += 10
-        if rsi > 65:
-            bear += 10
-        if price > ema20:
-            bull += 5
-        else:
-            bear += 5
+        bull = 50; bear = 50; reasons = []
+        if pat_side == "BUY": bull += pat_score; reasons.append(pattern)
+        if pat_side == "SELL": bear += pat_score; reasons.append(pattern)
+        if bull_fvg: bull += 20; reasons.append("Bull FVG")
+        if bear_fvg: bear += 20; reasons.append("Bear FVG")
+        if near_sup: bull += 20; reasons.append("At Support")
+        if near_res: bear += 20; reasons.append("At Resistance")
+        if bos_up: bull += 15; reasons.append("BOS UP")
+        if bos_down: bear += 15; reasons.append("BOS DOWN")
+        if sweep_bull: bull += 15; reasons.append("Sweep UP")
+        if sweep_bear: bear += 15; reasons.append("Sweep DOWN")
+        if rsi < 35: bull += 10
+        if rsi > 65: bear += 10
+        if price > ema20: bull += 5
+        else: bear += 5
         if bull >= 80 and bull > bear:
-            side = "BUY"
-            conf = min(95, bull)
-            status = "STRONG"
+            side = "BUY"; conf = min(95, bull); status = "STRONG"
         elif bear >= 80 and bear > bull:
-            side = "SELL"
-            conf = min(95, bear)
-            status = "STRONG"
+            side = "SELL"; conf = min(95, bear); status = "STRONG"
         else:
-            side = "WAIT"
-            conf = 55
-            status = "WAIT"
+            side = "WAIT"; conf = 55; status = "WAIT"
         reason = " + ".join(reasons) if reasons else "No Setup"
-        if side == "BUY":
-            sl = support
-            tp = resistance
-        elif side == "SELL":
-            sl = resistance
-            tp = support
-        else:
-            sl = price
-            tp = price
+        if side == "BUY": sl = support; tp = resistance
+        elif side == "SELL": sl = resistance; tp = support
+        else: sl = price; tp = price
         trade_start, expiry = get_next_candle_time(tf_min)
-        trade_time = trade_start.strftime("%I:%M %p")
-        expiry_time = expiry.strftime("%I:%M %p")
-        return {
-            "pair": pair, "side": side, "conf": int(conf),
-            "status": status, "price": price, "rsi": round(rsi, 1),
-            "reason": reason, "support": support, "resistance": resistance,
-            "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc,
-            "tf_min": tf_min, "tf_name": tf_name,
-            "trade_time": trade_time, "expiry_time": expiry_time,
-            "candle_color": candle_color, "candle_msg": candle_msg,
-            "pattern_msg": pattern_msg, "confirm_msg": confirm_msg,
-            "entry_msg": entry_msg
-        }
+        trade_time = trade_start.strftime("%I:%M %p"); expiry_time = expiry.strftime("%I:%M %p")
+        return {"pair": pair, "side": side, "conf": int(conf), "status": status, "price": price, "rsi": round(rsi, 1), "reason": reason, "support": support, "resistance": resistance, "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc, "tf_min": tf_min, "tf_name": tf_name, "trade_time": trade_time, "expiry_time": expiry_time, "candle_color": candle_color, "candle_msg": candle_msg, "pattern_msg": pattern_msg, "confirm_msg": confirm_msg, "entry_msg": entry_msg}
     except Exception as e:
         print("Error", pair, e)
         return None
@@ -251,119 +187,87 @@ async def all_cmd(update, context):
     if context.args:
         try:
             tf_min = int(context.args[0])
-            if tf_min not in [1, 5, 15]:
-                tf_min = 5
-        except:
-            tf_min = 5
+            if tf_min not in [1, 5, 15]: tf_min = 5
+        except: tf_min = 5
     await update.message.reply_text("REAL Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
     await wait_for_next_minute()
-    msg = "REAL SCAN " + "M" + str(tf_min) + "\n\n"
-    sigs = []
-    found = False
+    msg = "REAL SCAN " + "M" + str(tf_min) + "\n\n"; sigs = []; found = False
     for p in PAIRS:
         d = get_signal(p, tf_min)
-        if not d:
-            continue
-        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
-            continue
+        if not d: continue
+        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80: continue
         found = True
         msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + "\n"
         msg += "Pattern: " + d["pattern_msg"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
-        msg += d["candle_msg"] + "\n"
-        msg += d["confirm_msg"] + "\n"
-        msg += d["entry_msg"] + "\n"
+        msg += d["candle_msg"] + "\n" + d["confirm_msg"] + "\n" + d["entry_msg"] + "\n"
         msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
         sigs.append(d)
-    if not found:
-        msg += "Koi STRONG signal nahi hai, WAIT karo\n"
-    else:
-        msg += "Sirf STRONG pe trade lo"
+    if not found: msg += "Koi STRONG signal nahi hai, WAIT karo\n"
+    else: msg += "Sirf STRONG pe trade lo"
     await update.message.reply_text(msg)
-    if sigs and context.job_queue:
-        context.job_queue.run_once(check_real_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
+    if sigs:
+        if context.job_queue:
+            context.job_queue.run_once(check_real_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
+        else:
+            await update.message.reply_text("JobQueue nahi chal raha! requirements me python-telegram-bot[job-queue] likho")
 
 async def otc_cmd(update, context):
     tf_min = 5
     if context.args:
         try:
             tf_min = int(context.args[0])
-            if tf_min not in [1, 5, 15]:
-                tf_min = 5
-        except:
-            tf_min = 5
+            if tf_min not in [1, 5, 15]: tf_min = 5
+        except: tf_min = 5
     await update.message.reply_text("OTC Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
     await wait_for_next_minute()
-    msg = "OTC SCAN " + "M" + str(tf_min) + "\nProxy Price\n\n"
-    sigs = []
-    found = False
+    msg = "OTC SCAN " + "M" + str(tf_min) + "\nProxy Price\n\n"; sigs = []; found = False
     for p in OTC_PAIRS:
         d = get_signal(p, tf_min)
-        if not d:
-            continue
-        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
-            continue
+        if not d: continue
+        if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80: continue
         found = True
         msg += p + " - " + d["side"] + " | " + str(d["conf"]) + "% " + d["status"] + "\n"
         msg += "Pattern: " + d["pattern_msg"] + "\n"
         msg += "Trade: " + d["trade_time"] + " | Expiry: " + d["expiry_time"] + "\n"
-        msg += d["candle_msg"] + "\n"
-        msg += d["confirm_msg"] + "\n"
-        msg += d["entry_msg"] + "\n"
+        msg += d["candle_msg"] + "\n" + d["confirm_msg"] + "\n" + d["entry_msg"] + "\n"
         msg += "Entry: " + str(round(d["price"], 4)) + " | TP: " + str(round(d["tp"], 4)) + " | SL: " + str(round(d["sl"], 4)) + "\n\n"
         sigs.append(d)
-    if not found:
-        msg += "Koi STRONG signal nahi hai, WAIT karo\n"
-    else:
-        msg += "Sirf STRONG pe trade lo"
+    if not found: msg += "Koi STRONG signal nahi hai, WAIT karo\n"
+    else: msg += "Sirf STRONG pe trade lo"
     await update.message.reply_text(msg)
-    if sigs and context.job_queue:
-        context.job_queue.run_once(check_otc_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
+    if sigs:
+        if context.job_queue:
+            context.job_queue.run_once(check_otc_results, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data={"signals": sigs})
+        else:
+            await update.message.reply_text("JobQueue nahi chal raha! requirements me python-telegram-bot[job-queue] likho")
 
 async def signal_cmd(update, context):
     if not context.args:
-        await update.message.reply_text("Likho: /signal XAUUSD 5 ya /signal EURUSD-OTC 1")
-        return
-    pair = context.args[0].upper()
-    tf_min = 5
+        await update.message.reply_text("Likho: /signal XAUUSD 5 ya /signal EURUSD-OTC 1"); return
+    pair = context.args[0].upper(); tf_min = 5
     if len(context.args) > 1:
         try:
             tf_min = int(context.args[1])
-            if tf_min not in [1, 5, 15]:
-                tf_min = 5
-        except:
-            tf_min = 5
+            if tf_min not in [1, 5, 15]: tf_min = 5
+        except: tf_min = 5
     await update.message.reply_text("Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
     await wait_for_next_minute()
     d = get_signal(pair, tf_min)
     if not d:
-        await update.message.reply_text("Data nahi mila")
-        return
+        await update.message.reply_text("Data nahi mila"); return
     if d["side"] == "WAIT" or d["status"] != "STRONG" or d["conf"] < 80:
-        await update.message.reply_text(pair + " - Koi STRONG signal nahi hai, WAIT karo")
-        return
+        await update.message.reply_text(pair + " - Koi STRONG signal nahi hai, WAIT karo"); return
     tag = "OTC" if d["is_otc"] else "REAL"
     txt = tag + " DETAIL " + pair + "\n"
-    txt += "Timeframe: " + d["tf_name"] + "\n"
-    txt += "Side: " + d["side"] + "\n"
-    txt += "Conf: " + str(d["conf"]) + "% " + d["status"] + "\n"
-    txt += "Pattern: " + d["pattern_msg"] + "\n"
-    txt += d["candle_msg"] + "\n"
-    txt += d["confirm_msg"] + "\n"
-    txt += d["entry_msg"] + "\n"
-    txt += "RSI: " + str(d["rsi"]) + "\n"
-    txt += "Entry: " + str(round(d["price"], 4)) + "\n"
-    txt += "SL: " + str(round(d["sl"], 4)) + "\n"
-    txt += "TP: " + str(round(d["tp"], 4)) + "\n"
-    txt += "Trade Time: " + d["trade_time"] + "\n"
-    txt += "Expiry Time: " + d["expiry_time"] + "\n"
-    txt += "Reason: " + d["reason"] + "\n"
+    txt += "Timeframe: " + d["tf_name"] + "\nSide: " + d["side"] + "\nConf: " + str(d["conf"]) + "% " + d["status"] + "\n"
+    txt += "Pattern: " + d["pattern_msg"] + "\n" + d["candle_msg"] + "\n" + d["confirm_msg"] + "\n" + d["entry_msg"] + "\n"
+    txt += "RSI: " + str(d["rsi"]) + "\nEntry: " + str(round(d["price"], 4)) + "\nSL: " + str(round(d["sl"], 4)) + "\nTP: " + str(round(d["tp"], 4)) + "\n"
+    txt += "Trade Time: " + d["trade_time"] + "\nExpiry Time: " + d["expiry_time"] + "\nReason: " + d["reason"] + "\n"
     await update.message.reply_text(txt)
     if context.job_queue:
-        if d["is_otc"]:
-            context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
-        else:
-            context.job_queue.run_once(check_real_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
+        if d["is_otc"]: context.job_queue.run_once(check_otc_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
+        else: context.job_queue.run_once(check_real_one, get_wait_seconds(tf_min), chat_id=update.effective_chat.id, data=d)
 
 async def winrate_cmd(update, context):
     total = wins_real + losses_real
@@ -381,16 +285,12 @@ async def check_real_one(context):
     global wins_real, losses_real
     d = context.job.data
     new = get_signal(d["pair"], d["tf_min"])
-    if not new:
-        return
+    if not new: return
     win = (new["price"] > d["price"] and d["side"] == "BUY") or (new["price"] < d["price"] and d["side"] == "SELL")
-    if win:
-        wins_real += 1
-        res = "WIN"
-    else:
-        losses_real += 1
-        res = "LOSS"
-    txt = "REAL RESULT " + d["pair"] + "\nTF: " + d["tf_name"] + "\nExpiry: " + d["expiry_time"] + "\nResult: " + res
+    if win: wins_real += 1; res = "WIN"
+    else: losses_real += 1; res = "LOSS"
+    save_wins()
+    txt = "REAL RESULT " + d["pair"] + "\nTF: " + d["tf_name"] + "\nExpiry: " + d["expiry_time"] + "\nResult: " + res + "\nWin: " + str(wins_real) + " Loss: " + str(losses_real)
     await context.bot.send_message(chat_id=context.job.chat_id, text=txt)
 
 async def check_real_results(context):
@@ -399,37 +299,27 @@ async def check_real_results(context):
     msg = "REAL RESULTS\n\n"
     for s in sigs:
         new = get_signal(s["pair"], s["tf_min"])
-        if not new:
-            continue
+        if not new: continue
         win = (new["price"] > s["price"] and s["side"] == "BUY") or (new["price"] < s["price"] and s["side"] == "SELL")
-        if win:
-            wins_real += 1
-            res = "WIN"
-        else:
-            losses_real += 1
-            res = "LOSS"
+        if win: wins_real += 1; res = "WIN"
+        else: losses_real += 1; res = "LOSS"
         msg += s["pair"] + " - " + s["side"] + " - " + res + " | Expiry " + s["expiry_time"] + "\n"
+    save_wins()
     total = wins_real + losses_real
     wr = round((wins_real/total*100), 1) if total > 0 else 0
-    msg += "\nWins: " + str(wins_real)
-    msg += "\nLoss: " + str(losses_real)
-    msg += "\nRate: " + str(wr) + "%"
+    msg += "\nWins: " + str(wins_real) + "\nLoss: " + str(losses_real) + "\nRate: " + str(wr) + "%"
     await context.bot.send_message(chat_id=context.job.chat_id, text=msg)
 
 async def check_otc_one(context):
     global wins_otc, losses_otc
     d = context.job.data
     new = get_signal(d["pair"], d["tf_min"])
-    if not new:
-        return
+    if not new: return
     win = (new["price"] > d["price"] and d["side"] == "BUY") or (new["price"] < d["price"] and d["side"] == "SELL")
-    if win:
-        wins_otc += 1
-        res = "WIN"
-    else:
-        losses_otc += 1
-        res = "LOSS"
-    txt = "OTC RESULT " + d["pair"] + "\nTF: " + d["tf_name"] + "\nExpiry: " + d["expiry_time"] + "\nResult: " + res
+    if win: wins_otc += 1; res = "WIN"
+    else: losses_otc += 1; res = "LOSS"
+    save_wins()
+    txt = "OTC RESULT " + d["pair"] + "\nTF: " + d["tf_name"] + "\nExpiry: " + d["expiry_time"] + "\nResult: " + res + "\nWin: " + str(wins_otc) + " Loss: " + str(losses_otc)
     await context.bot.send_message(chat_id=context.job.chat_id, text=txt)
 
 async def check_otc_results(context):
@@ -438,21 +328,15 @@ async def check_otc_results(context):
     msg = "OTC RESULTS\n\n"
     for s in sigs:
         new = get_signal(s["pair"], s["tf_min"])
-        if not new:
-            continue
+        if not new: continue
         win = (new["price"] > s["price"] and s["side"] == "BUY") or (new["price"] < s["price"] and s["side"] == "SELL")
-        if win:
-            wins_otc += 1
-            res = "WIN"
-        else:
-            losses_otc += 1
-            res = "LOSS"
+        if win: wins_otc += 1; res = "WIN"
+        else: losses_otc += 1; res = "LOSS"
         msg += s["pair"] + " - " + s["side"] + " - " + res + " | Expiry " + s["expiry_time"] + "\n"
+    save_wins()
     total = wins_otc + losses_otc
     wr = round((wins_otc/total*100), 1) if total > 0 else 0
-    msg += "\nWins: " + str(wins_otc)
-    msg += "\nLoss: " + str(losses_otc)
-    msg += "\nRate: " + str(wr) + "%"
+    msg += "\nWins: " + str(wins_otc) + "\nLoss: " + str(losses_otc) + "\nRate: " + str(wr) + "%"
     await context.bot.send_message(chat_id=context.job.chat_id, text=msg)
 
 async def help_cmd(update, context):
@@ -462,11 +346,8 @@ def run_web():
     port = int(os.getenv("PORT", 10000))
     class H(BaseHTTPRequestHandler):
         def do_GET(self):
-            self.send_response(200)
-            self.end_headers()
-            self.wfile.write(b"Bot is Live")
-        def log_message(self, *a):
-            pass
+            self.send_response(200); self.end_headers(); self.wfile.write(b"Bot is Live")
+        def log_message(self, *a): pass
     HTTPServer(("0.0.0.0", port), H).serve_forever()
 
 def main():
