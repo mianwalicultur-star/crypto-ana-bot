@@ -1,4 +1,2 @@
 python-telegram-bot==20.7
-yfinance
-pandas
-pocketoptionapi-async @ git+https://github.com/ChipaDevTeam/pocketoptionapi.git
+requests
