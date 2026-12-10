@@ -8,16 +8,19 @@ import yfinance as yf
 import pandas as pd
 
 # ======================================================
-# 👇 YAHAN APNI IDs DALNI HAIN - EXAMPLE KE SATH 👇
+# 👇 YAHAN IDs - RENDER ME NAAM TOKEN HI HAI 👇
+# Render me: Key = TOKEN, Value = tumhara naya token
+# Code me bhi naam hi likhna hai, asli token Value me jayega
 # ======================================================
-TOKEN = os.getenv("9107443593:AAEBIS_ZCIPblftmQeJvNaZLpU2F8TxicXY")  # Example: "8123456789:AAE...tumhara token"
-POCKET_EMAIL = os.getenv("sijawalniazi54@gmail.com", "")  # Example: "ali123@gmail.com"
-POCKET_PASS = os.getenv("eQMt4xMW", "")  # Example: "Ali@12345"
-MODE = "demo"  # "demo" ya "real"
+TOKEN = os.getenv("TOKEN", "9107443593:AAEBIS_ZCIPblftmQeJvNaZLpU2F8TxicXY")
+POCKET_EMAIL = os.getenv("POCKET_EMAIL", "sijawalniazi54@gmail.com")
+POCKET_PASS = os.getenv("POCKET_PASS", "eQMt4xMW")
+
+MODE = "demo"
 MIN_PAYOUT = 0.80
 AUTO_TRADE = True
-AUTO_AMOUNT = 1  # Sirf 1$ ki trade
-AUTO_MIN_CONF = 85  # 85%+ pe hi auto trade
+AUTO_AMOUNT = 1
+AUTO_MIN_CONF = 85
 
 PKT = ZoneInfo("Asia/Karachi")
 LAST_SIGNAL = {}
@@ -170,7 +173,6 @@ def get_signal(pair, tf_min=5):
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
         pattern, pat_side, pat_score = detect_pattern(df)
         last_open = float(df['Open'].iloc[-2]); last_close = float(df['Close'].iloc[-2])
-        # --- CURRENT CANDLE KA RANG - NAYA ---
         curr_open = float(df['Open'].iloc[-1]); curr_close = float(df['Close'].iloc[-1])
         if curr_close > curr_open: curr_candle = "GREEN 🟢"; curr_candle_simple = "GREEN"
         elif curr_close < curr_open: curr_candle = "RED 🔴"; curr_candle_simple = "RED"
@@ -246,7 +248,7 @@ def check_pocket_balance():
     return "Pocket Option REAL mode me hai"
 
 async def start(update, context):
-    txt = "BOT ON - AUTO TRADE WALA\n\n/all - Real Best 1\n/otc - OTC Best 1\n/price EURUSD-OTC - Is pair ki Price + Candle ka Rang\n/price BRLUSD-OTC 1 - M1 wali price\n/signal BRLUSD-OTC 5\n/mode demo - Demo\n/mode real - Real\n/payout - Payout list\n/total - TOTAL Winrate\n/today - Aaj ka hisab\n\nAUTO RULE: Signal 85%+ + Payout 80%+ hoga to bot khud 1$ ki trade lega"
+    txt = "BOT ON - AUTO TRADE WALA\n\n/all - Real Best 1\n/otc - OTC Best 1\n/price EURUSD-OTC - Price + Candle ka Rang\n/signal BRLUSD-OTC 5\n/mode demo - Demo\n/mode real - Real\n/payout - Payout list\n/total - TOTAL Winrate\n/today - Aaj ka hisab\n\nAUTO RULE: Signal 85%+ + Payout 80%+ hoga to bot khud 1$ ki trade lega"
     await update.message.reply_text(txt)
 
 async def mode_cmd(update, context):
@@ -279,13 +281,9 @@ async def total_cmd(update, context):
     txt = f"=== TOTAL WINRATE - ABHI TAK ===\n\nTotal Trades Li: {total}\nTotal WIN: {wins}\nTotal LOSS: {losses}\nTotal Winrate: {wr}%\nMode: {MODE.upper()}"
     await update.message.reply_text(txt)
 
-# ======================================================
-# 👇 NAYA COMMAND - PRICE + CANDLE KA RANG 👇
-# /price EURUSD-OTC ya /price BRLUSD-OTC 1
-# ======================================================
 async def price_cmd(update, context):
     if not context.args:
-        await update.message.reply_text("Likho: /price EURUSD-OTC\nYa: /price BRLUSD-OTC 1\nYa: /price XAUUSD-OTC 5")
+        await update.message.reply_text("Likho: /price EURUSD-OTC\nYa: /price BRLUSD-OTC 1")
         return
     pair = context.args[0].upper()
     tf_min = 5
@@ -300,7 +298,6 @@ async def price_cmd(update, context):
         await update.message.reply_text(f"{pair} ka data nahi mila")
         return
     payout = get_payout(pair)
-    # Candle ka rang - GREEN ya RED
     if d["curr_candle_simple"] == "GREEN":
         rang_msg = "Is waqt wali candle GREEN 🟢 chal rahi hai - Price upar ja rahi hai"
     elif d["curr_candle_simple"] == "RED":
@@ -320,14 +317,11 @@ async def price_cmd(update, context):
     txt += f"Support: {round(d['support'],4)}\nResistance: {round(d['resistance'],4)}\n"
     txt += f"Reason: {d['reason']}\n"
     txt += f"Mode: {MODE.upper()}\n"
-    txt += f"\nAgar 85%+ hoga to auto trade 1$ ki lagegi, warna khud lagao."
     await update.message.reply_text(txt)
 
-# Text me bhi price pooch sako - jese "EURUSD-OTC price" likho
 async def text_price(update, context):
     txt_in = update.message.text.upper().strip() if update.message.text else ""
-    # Sirf tab jab PRICE ya RATE likha ho
-    if "PRICE" not in txt_in and "RATE" not in txt_in and "PRICE KYA" not in txt_in:
+    if "PRICE" not in txt_in and "RATE" not in txt_in:
         return
     pair = ""
     for p in BEST_OTC_PAIRS + BEST_REAL_PAIRS:
@@ -338,8 +332,6 @@ async def text_price(update, context):
         await update.message.reply_text("Pair nahi samjha. Likho: /price EURUSD-OTC")
         return
     tf_min = 5
-    if " 1" in txt_in: tf_min = 1
-    if " 15" in txt_in: tf_min = 15
     d = get_signal(pair, tf_min)
     if not d:
         await update.message.reply_text(f"{pair} ka data nahi mila")
