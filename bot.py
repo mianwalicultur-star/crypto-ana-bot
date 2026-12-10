@@ -39,7 +39,7 @@ def check_pocket():
         return "no_ssid"
     try:
         headers = {"Cookie": SSID, "User-Agent": "Mozilla/5.0"}
-        r = requests.get("https://api.pocketoption.com/api/v1/profile", headers=headers, timeout=10)
+        r = requests.get("https://pocketoption.com/api/profile", headers=headers, timeout=10)
         if r.status_code == 200:
             data = r.json()
             balance = data.get("balance", 0)
@@ -73,7 +73,7 @@ def place_trade(direction):
             "direction": direction.lower(),
             "duration": TIMEFRAME
         }
-        r = requests.post("https://api.pocketoption.com/api/v1/trade", json=payload, headers=headers, timeout=10)
+        r = requests.post("https://pocketoption.com/api/trade", json=payload, headers=headers, timeout=10)
         if r.status_code == 200:
             return True, r.json()
         else:
