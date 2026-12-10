@@ -11,10 +11,9 @@ import pandas as pd
 # 👇 IDs - RENDER ME NAAM YEHI HAI 👇
 # Render: Key = TOKEN, Value = naya token
 # ======================================================
-TOKEN = os.getenv("TOKEN", "9107443593:AAEBIS_ZCIPblftmQeJvNaZLpU2F8TxicXY")
-POCKET_EMAIL = os.getenv("POCKET_EMAIL", "sijawalniazi54@gmail.com")
-POCKET_PASS = os.getenv("POCKET_PASS", "eQMt4xMW")
-
+TOKEN = os.getenv("TOKEN")
+POCKET_EMAIL = os.getenv("POCKET_EMAIL")
+POCKET_PASS = os.getenv("POCKET_PASS")
 MODE = "demo"  # demo ya real
 MIN_PAYOUT = 0.80
 AUTO_TRADE = True
