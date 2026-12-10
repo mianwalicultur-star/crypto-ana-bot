@@ -10,7 +10,7 @@ import pandas as pd
 # ======================================================
 # 👇 YAHAN APNI IDs DALNI HAIN - EXAMPLE KE SATH 👇
 # ======================================================
-TOKEN = os.getenv("9107443593:AAHUwFMnEwJjlBH7ceL66Vi3KzRQBMRjBNs")  # Example: "8123456789:AAE...tumhara token"
+TOKEN = os.getenv("9107443593:AAEBIS_ZCIPblftmQeJvNaZLpU2F8TxicXY")  # Example: "8123456789:AAE...tumhara token"
 POCKET_EMAIL = os.getenv("sijawalniazi54@gmail.com", "")  # Example: "ali123@gmail.com"
 POCKET_PASS = os.getenv("eQMt4xMW", "")  # Example: "Ali@12345"
 MODE = "demo"  # "demo" ya "real"
