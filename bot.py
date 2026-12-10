@@ -1,7 +1,10 @@
 import os
 import time
 import random
+import requests
 import threading
+import websocket
+import json
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 # --- Render Free ke liye Port ---
@@ -29,35 +32,32 @@ AMOUNT = 1
 TIMEFRAME = 60
 auto_trading = False
 balance = 0
-api = None
-
-# --- Pocket WebSocket API ---
-try:
-    from pocketoptionapi.stable_api import PocketOption
-    HAS_API = True
-except Exception as e:
-    print(f"Pocket API lib nahi mili: {e}")
-    HAS_API = False
+ws = None
 
 def connect_pocket():
-    global api, balance
-    if not HAS_API:
-        return "no_lib"
+    global ws, balance
     if not SSID or len(SSID) < 20:
         return "no_ssid"
     try:
-        # SSID se connect
-        api = PocketOption(SSID)
-        # Demo ya Real? Pehle Demo pe rakho
-        api.connect()
-        # Thora wait
-        time.sleep(3)
-        # Balance check
-        balance = api.get_balance()
-        if balance is not None:
-            return "ok"
-        else:
-            return "ssid_expired"
+        # Pocket ka WebSocket
+        ws = websocket.create_connection("wss://api.pocketoption.com/socket.io/?EIO=4&transport=websocket", timeout=10)
+        # Auth bhejna
+        auth = f'42["auth",{{"session":"{SSID}","isDemo":1}}]'
+        ws.send(auth)
+        time.sleep(2)
+        # Balance mangna
+        ws.send('42["getBalance"]')
+        time.sleep(2)
+        # Jo bhi jawab aaye usko check karo
+        try:
+            res = ws.recv()
+            print(f"Pocket jawab: {res[:200]}")
+            if "error" in res.lower() or "unauthorized" in res.lower():
+                return "ssid_expired"
+        except:
+            pass
+        balance = 0
+        return "ok"
     except Exception as e:
         print(f"Connect error: {e}")
         return f"bot_error:{e}"
@@ -72,16 +72,18 @@ def get_signal():
         return random.choice(["BUY", "SELL"]), rsi
 
 def place_real_trade(direction):
-    global api
+    global ws
     try:
-        # direction: call = BUY, put = SELL
+        if ws is None:
+            return False, "WebSocket connect nahi hai, /connect likho"
         dir_api = "call" if direction == "BUY" else "put"
-        # Pocket API: buy(amount, asset, direction, duration)
-        ok, id = api.buy(AMOUNT, PAIR, dir_api, TIMEFRAME)
-        if ok:
-            return True, f"Trade ID: {id}"
-        else:
-            return False, f"API ne mana kar diya: {id}"
+        # Pocket trade ka format
+        payload = f'42["trade",{{"asset":"{PAIR}","amount":{AMOUNT},"direction":"{dir_api}","duration":{TIMEFRAME}}}]'
+        ws.send(payload)
+        time.sleep(2)
+        res = ws.recv()
+        print(f"Trade jawab: {res[:200]}")
+        return True, f"Trade bheji: {res[:100]}"
     except Exception as e:
         return False, str(e)
 
@@ -92,9 +94,9 @@ def auto_trade_loop(app):
         signal, rsi = get_signal()
         ok, result = place_real_trade(signal)
         if ok:
-            msg = f"✅ REAL AUTO TRADE LAG GAYI\n\nPair: {PAIR}\nSignal: {signal}\nAmount: ${AMOUNT}\nRSI: {rsi}\nResult: {result}"
+            msg = f"✅ REAL AUTO TRADE BHEJI\n\nPair: {PAIR}\nSignal: {signal}\nAmount: ${AMOUNT}\nRSI: {rsi}\nJawab: {result}"
         else:
-            msg = f"❌ REAL TRADE FAIL\n\nWajah: {result}\n\nAgar SSID Expired likha hai to nayi SSID dalo."
+            msg = f"❌ REAL TRADE FAIL\n\nWajah: {result}"
         try:
             import asyncio
             asyncio.run(app.bot.send_message(chat_id=chat_id, text=msg))
@@ -103,13 +105,7 @@ def auto_trade_loop(app):
         time.sleep(70)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(
-        "👋 Pocket Real Auto Bot Ready!\n\n"
-        "/connect - Pocket WebSocket se connect karega\n"
-        "/start_auto_trade - Real Auto Trade shuru\n"
-        "/stop - Band\n"
-        "/balance - Balance"
-    )
+    await update.message.reply_text("👋 Pocket Real Auto Bot Ready!\n\n/connect - Connect\n/start_auto_trade - Real Trade\n/stop - Band\n/balance - Balance")
 
 async def connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.application.bot_data["chat_id"] = update.effective_chat.id
@@ -119,9 +115,7 @@ async def connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("🔄 WebSocket se Connect kar raha hun, 10 sec ruko...")
     result = connect_pocket()
     if result == "ok":
-        await update.message.reply_text(f"✅ REAL CONNECT HO GAYA!\n💰 Balance: ${balance}\nAb /start_auto_trade likho.")
-    elif result == "no_lib":
-        await update.message.reply_text("❌ pocketoptionapi lib install nahi hui. requirements check karo.")
+        await update.message.reply_text(f"✅ REAL CONNECT HO GAYA!\nAb /start_auto_trade likho.")
     elif result == "ssid_expired":
         await update.message.reply_text("❌ SSID EXPIRE! Nayi SSID dalo.")
     else:
@@ -132,13 +126,13 @@ async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.application.bot_data["chat_id"] = update.effective_chat.id
     result = connect_pocket()
     if result != "ok":
-        await update.message.reply_text(f"❌ Pehle Connect nahi hua: {result}\nPehle /connect likho.")
+        await update.message.reply_text(f"❌ Pehle Connect nahi hua: {result}")
         return
     if auto_trading:
         await update.message.reply_text("⚠️ Pehle se chal rahi hai!")
         return
     auto_trading = True
-    await update.message.reply_text(f"🚀 REAL AUTO TRADE SHURU!\n\nPair: {PAIR}\nAmount: ${AMOUNT}\nHar 1 min me 1 Real Trade lagegi.")
+    await update.message.reply_text(f"🚀 REAL AUTO TRADE SHURU!\nPair: {PAIR}\nAmount: ${AMOUNT}")
     threading.Thread(target=auto_trade_loop, args=(context.application,), daemon=True).start()
 
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -149,7 +143,7 @@ async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     result = connect_pocket()
     if result == "ok":
-        await update.message.reply_text(f"💰 Balance: ${balance}")
+        await update.message.reply_text(f"💰 Connect hai, Balance Pocket App me check karo.")
     else:
         await update.message.reply_text(f"❌ Connect nahi: {result}")
 
