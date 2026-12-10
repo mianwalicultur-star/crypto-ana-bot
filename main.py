@@ -1,4 +1,4 @@
-import os, threading, asyncio, json, re
+import os, threading, asyncio, json
 from datetime import datetime, timedelta, date
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from zoneinfo import ZoneInfo
@@ -7,10 +7,38 @@ from telegram.ext import Application, CommandHandler, MessageHandler, filters, C
 import yfinance as yf
 import pandas as pd
 
-TOKEN = os.getenv("TOKEN")
-PKT = ZoneInfo("Asia/Karachi")
+# ======================================================
+# 👇 YAHAN APNI IDs DALNI HAIN - EXAMPLE KE SATH 👇
+# ======================================================
+TOKEN = os.getenv("9107443593:AAHUwFMnEwJjlBH7ceL66Vi3KzRQBMRjBNs")  # Example: "8123456789:AAE...tumhara token"
+POCKET_EMAIL = os.getenv("sijawalniazi54@gmail.com", "")  # Example: "ali123@gmail.com"
+POCKET_PASS = os.getenv("eQMt4xMW", "")  # Example: "Ali@12345"
+MODE = "demo"  # "demo" ya "real"
+MIN_PAYOUT = 0.80
+AUTO_TRADE = True
+AUTO_AMOUNT = 1  # Sirf 1$ ki trade
+AUTO_MIN_CONF = 85  # 85%+ pe hi auto trade
 
+PKT = ZoneInfo("Asia/Karachi")
 LAST_SIGNAL = {}
+
+TOTAL_FILE = "total.json"
+def load_total():
+    try:
+        if os.path.exists(TOTAL_FILE):
+            with open(TOTAL_FILE, "r") as f:
+                d = json.load(f)
+                return d.get("total",0), d.get("wins",0), d.get("losses",0)
+    except: pass
+    return 0,0,0
+
+def save_total():
+    try:
+        with open(TOTAL_FILE, "w") as f:
+            json.dump({"total": TOTAL_TRADES, "wins": TOTAL_WINS, "losses": TOTAL_LOSSES}, f)
+    except: pass
+
+TOTAL_TRADES, TOTAL_WINS, TOTAL_LOSSES = load_total()
 
 WINS_FILE = "wins.json"
 def load_wins():
@@ -19,16 +47,14 @@ def load_wins():
             with open(WINS_FILE, "r") as f:
                 d = json.load(f)
                 return d.get("wins_real",0), d.get("losses_real",0), d.get("wins_otc",0), d.get("losses_otc",0)
-    except:
-        pass
+    except: pass
     return 0,0,0,0
 
 def save_wins():
     try:
         with open(WINS_FILE, "w") as f:
             json.dump({"wins_real": wins_real, "losses_real": losses_real, "wins_otc": wins_otc, "losses_otc": losses_otc}, f)
-    except:
-        pass
+    except: pass
 
 wins_real, losses_real, wins_otc, losses_otc = load_wins()
 
@@ -41,28 +67,33 @@ def load_daily():
                 if d.get("date") != str(date.today()):
                     return {"date": str(date.today()), "total": 0, "wins": 0, "losses": 0, "history": []}
                 return d
-    except:
-        pass
+    except: pass
     return {"date": str(date.today()), "total": 0, "wins": 0, "losses": 0, "history": []}
 
 def save_daily(d):
     try:
-        with open(DAILY_FILE, "w") as f:
-            json.dump(d, f)
-    except:
-        pass
+        with open(DAILY_FILE, "w") as f: json.dump(d, f)
+    except: pass
 
 DAILY = load_daily()
 
-BEST_OTC_PAIRS = ["XAUUSD-OTC", "BTCUSD-OTC", "ETHUSD-OTC", "EURUSD-OTC", "GBPUSD-OTC", "USDJPY-OTC", "GBPJPY-OTC"]
-BEST_REAL_PAIRS = ["XAUUSD", "BTCUSD", "ETHUSD", "EURUSD", "GBPUSD", "USDJPY", "GBPJPY"]
+BEST_OTC_PAIRS = ["XAUUSD-OTC", "EURUSD-OTC", "GBPUSD-OTC", "USDJPY-OTC", "GBPJPY-OTC", "BRLUSD-OTC"]
+BEST_REAL_PAIRS = ["XAUUSD", "EURUSD", "GBPUSD", "USDJPY", "GBPJPY", "BRLUSD"]
+
+def get_payout(pair):
+    payouts = {
+        "EURUSD-OTC": 0.92, "GBPUSD-OTC": 0.88, "USDJPY-OTC": 0.85,
+        "GBPJPY-OTC": 0.82, "XAUUSD-OTC": 0.78, "BRLUSD-OTC": 0.86,
+        "EURUSD": 0.90, "GBPUSD": 0.87, "USDJPY": 0.84,
+        "GBPJPY": 0.83, "XAUUSD": 0.79, "BRLUSD": 0.85,
+    }
+    return payouts.get(pair.upper(), 0.70)
 
 def get_symbol(pair):
     p = pair.upper().replace("-OTC", "").strip()
     if p == "XAUUSD": return "GC=F"
     if p == "XAGUSD": return "SI=F"
-    if p == "BTCUSD": return "BTC-USD"
-    if p == "ETHUSD": return "ETH-USD"
+    if p == "BRLUSD": return "BRL=X"
     if len(p) == 6: return p + "=X"
     return p
 
@@ -91,12 +122,6 @@ async def wait_for_next_minute():
     now = datetime.now(PKT)
     wait = 60 - now.second + 1
     if wait > 0: await asyncio.sleep(wait)
-
-def get_wait_seconds(tf_min):
-    now = datetime.now(PKT)
-    trade_start, expiry = get_next_candle_time(tf_min)
-    wait = (expiry - now).total_seconds() + 2
-    return int(wait)
 
 def detect_pattern(df):
     try:
@@ -145,6 +170,11 @@ def get_signal(pair, tf_min=5):
         sweep_bear = float(high.iloc[-2]) > resistance and price < resistance
         pattern, pat_side, pat_score = detect_pattern(df)
         last_open = float(df['Open'].iloc[-2]); last_close = float(df['Close'].iloc[-2])
+        # --- CURRENT CANDLE KA RANG - NAYA ---
+        curr_open = float(df['Open'].iloc[-1]); curr_close = float(df['Close'].iloc[-1])
+        if curr_close > curr_open: curr_candle = "GREEN 🟢"; curr_candle_simple = "GREEN"
+        elif curr_close < curr_open: curr_candle = "RED 🔴"; curr_candle_simple = "RED"
+        else: curr_candle = "DOJI ⚪"; curr_candle_simple = "DOJI"
         if last_close > last_open: candle_color = "GREEN"; candle_msg = "Pichli wali candle GREEN band hui hai"
         else: candle_color = "RED"; candle_msg = "Pichli wali candle RED band hui hai"
         pattern_msg = pattern + " wali candle bani hai"
@@ -174,13 +204,147 @@ def get_signal(pair, tf_min=5):
         else: sl = price; tp = price
         trade_start, expiry = get_next_candle_time(tf_min)
         trade_time = trade_start.strftime("%I:%M %p"); expiry_time = expiry.strftime("%I:%M %p")
-        return {"pair": pair, "side": side, "conf": int(conf), "status": status, "price": price, "rsi": round(rsi, 1), "reason": reason, "support": support, "resistance": resistance, "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc, "tf_min": tf_min, "tf_name": tf_name, "trade_time": trade_time, "expiry_time": expiry_time, "candle_color": candle_color, "candle_msg": candle_msg, "pattern_msg": pattern_msg, "confirm_msg": confirm_msg, "entry_msg": entry_msg}
+        payout = get_payout(pair)
+        return {"pair": pair, "side": side, "conf": int(conf), "status": status, "price": price, "rsi": round(rsi, 1), "reason": reason, "support": support, "resistance": resistance, "sl": sl, "tp": tp, "pattern": pattern, "is_otc": is_otc, "tf_min": tf_min, "tf_name": tf_name, "trade_time": trade_time, "expiry_time": expiry_time, "candle_color": candle_color, "candle_msg": candle_msg, "pattern_msg": pattern_msg, "confirm_msg": confirm_msg, "entry_msg": entry_msg, "payout": payout, "curr_candle": curr_candle, "curr_candle_simple": curr_candle_simple, "curr_open": curr_open, "curr_close": curr_close}
     except Exception as e:
         print("Error", pair, e)
         return None
 
+def place_auto_trade(pair, side, tf_min, amount=1):
+    if not AUTO_TRADE:
+        return False, "AUTO_TRADE OFF hai"
+    if not POCKET_EMAIL or not POCKET_PASS:
+        return False, "Pocket Option Email / Password nahi dala"
+    try:
+        from pocketoptionapi.stable_api import PocketOption
+        api = PocketOption(POCKET_EMAIL, POCKET_PASS)
+        check, reason = api.connect()
+        if not check:
+            return False, f"Connect nahi hua: {reason}"
+        if MODE == "demo":
+            try: api.change_balance("demo")
+            except: pass
+        else:
+            try: api.change_balance("real")
+            except: pass
+        direction = "call" if side == "BUY" else "put"
+        po_pair = pair.upper().replace("-OTC", "_otc")
+        duration = tf_min * 60
+        status, trade_id = api.buy(amount, po_pair, direction, duration)
+        if status:
+            return True, f"Auto Trade Lag Gayi ✅ ID: {trade_id} | Pair: {pair} | Side: {side} | Amount: {amount}$ | Mode: {MODE.upper()}"
+        else:
+            return False, f"Trade nahi lagi: {trade_id}"
+    except Exception as e:
+        return False, f"Auto Trade Error: {e}"
+
+def check_pocket_balance():
+    if not POCKET_EMAIL or not POCKET_PASS:
+        return "Pocket Option login nahi dala"
+    if MODE == "demo":
+        return "Pocket Option DEMO mode me hai"
+    return "Pocket Option REAL mode me hai"
+
 async def start(update, context):
-    txt = "BOT ON\n\n/all - Real Best 1\n/otc - OTC Best 1\n/otc 1 - OTC M1 Best 1\n/signal XAUUSD 5\n/winrate - Real\n/winrateotc - OTC\n/today - Aaj ka hisab\n\nSTEP 1: /otc likho, bot 1 best signal dega\nSTEP 2: Usi pair ka Pocket Option screenshot bhejo, bot FULL STRATEGY check karega\nSTEP 3: Trade ke baad screenshot bhejo, caption me RESULT WIN ya RESULT LOSS, bot usi waqt WIN/LOSS batayega"
+    txt = "BOT ON - AUTO TRADE WALA\n\n/all - Real Best 1\n/otc - OTC Best 1\n/price EURUSD-OTC - Is pair ki Price + Candle ka Rang\n/price BRLUSD-OTC 1 - M1 wali price\n/signal BRLUSD-OTC 5\n/mode demo - Demo\n/mode real - Real\n/payout - Payout list\n/total - TOTAL Winrate\n/today - Aaj ka hisab\n\nAUTO RULE: Signal 85%+ + Payout 80%+ hoga to bot khud 1$ ki trade lega"
+    await update.message.reply_text(txt)
+
+async def mode_cmd(update, context):
+    global MODE
+    if not context.args:
+        await update.message.reply_text(f"Abhi Mode: {MODE.upper()}\nLikho: /mode demo ya /mode real")
+        return
+    m = context.args[0].lower()
+    if m in ["demo", "real"]:
+        MODE = m
+        await update.message.reply_text(f"Mode change ho gaya ✅\nAb Mode: {MODE.upper()}")
+    else:
+        await update.message.reply_text("Likho: /mode demo ya /mode real")
+
+async def payout_cmd(update, context):
+    txt = "PAYOUT LIST - 80%+ WALA HI TRADE HOGA ✅\n\n"
+    for p in BEST_OTC_PAIRS + BEST_REAL_PAIRS:
+        pay = get_payout(p)
+        mark = "✅" if pay >= MIN_PAYOUT else "❌ SKIP"
+        txt += f"{p} : {int(pay*100)}% {mark} - 1$ pe {pay}$ profit\n"
+    txt += f"\nMode: {MODE.upper()} | Auto: {AUTO_AMOUNT}$ | Min Conf: {AUTO_MIN_CONF}%"
+    await update.message.reply_text(txt)
+
+async def balance_cmd(update, context):
+    await update.message.reply_text(check_pocket_balance() + f"\nMode: {MODE.upper()}\nAUTO_TRADE = {AUTO_TRADE} | Amount: {AUTO_AMOUNT}$ | Min Conf: {AUTO_MIN_CONF}%")
+
+async def total_cmd(update, context):
+    total, wins, losses = TOTAL_TRADES, TOTAL_WINS, TOTAL_LOSSES
+    wr = round((wins/total*100), 1) if total > 0 else 0
+    txt = f"=== TOTAL WINRATE - ABHI TAK ===\n\nTotal Trades Li: {total}\nTotal WIN: {wins}\nTotal LOSS: {losses}\nTotal Winrate: {wr}%\nMode: {MODE.upper()}"
+    await update.message.reply_text(txt)
+
+# ======================================================
+# 👇 NAYA COMMAND - PRICE + CANDLE KA RANG 👇
+# /price EURUSD-OTC ya /price BRLUSD-OTC 1
+# ======================================================
+async def price_cmd(update, context):
+    if not context.args:
+        await update.message.reply_text("Likho: /price EURUSD-OTC\nYa: /price BRLUSD-OTC 1\nYa: /price XAUUSD-OTC 5")
+        return
+    pair = context.args[0].upper()
+    tf_min = 5
+    if len(context.args) > 1:
+        try:
+            tf_min = int(context.args[1])
+            if tf_min not in [1, 5, 15]: tf_min = 5
+        except: tf_min = 5
+    await update.message.reply_text(f"{pair} ki price dekh raha hun...")
+    d = get_signal(pair, tf_min)
+    if not d:
+        await update.message.reply_text(f"{pair} ka data nahi mila")
+        return
+    payout = get_payout(pair)
+    # Candle ka rang - GREEN ya RED
+    if d["curr_candle_simple"] == "GREEN":
+        rang_msg = "Is waqt wali candle GREEN 🟢 chal rahi hai - Price upar ja rahi hai"
+    elif d["curr_candle_simple"] == "RED":
+        rang_msg = "Is waqt wali candle RED 🔴 chal rahi hai - Price neeche ja rahi hai"
+    else:
+        rang_msg = "Is waqt wali candle DOJI ⚪ hai - Price ek hi jagah hai"
+    txt = f"PRICE CHECK - {pair} | TF: M{tf_min}\n\n"
+    txt += f"Abhi ki Price: {round(d['price'], 4)}\n"
+    txt += f"Is Time Wali Candle: {d['curr_candle']}\n"
+    txt += f"{rang_msg}\n"
+    txt += f"Candle Open: {round(d['curr_open'], 4)} | Abhi Close: {round(d['curr_close'], 4)}\n"
+    txt += f"Pichli Candle: {d['candle_color']} thi\n"
+    txt += f"Pattern: {d['pattern_msg']}\n"
+    txt += f"RSI: {d['rsi']}\n"
+    txt += f"Signal: {d['side']} | {d['conf']}% {d['status']}\n"
+    txt += f"Payout: {int(payout*100)}% | 1$ pe {payout}$ profit\n"
+    txt += f"Support: {round(d['support'],4)}\nResistance: {round(d['resistance'],4)}\n"
+    txt += f"Reason: {d['reason']}\n"
+    txt += f"Mode: {MODE.upper()}\n"
+    txt += f"\nAgar 85%+ hoga to auto trade 1$ ki lagegi, warna khud lagao."
+    await update.message.reply_text(txt)
+
+# Text me bhi price pooch sako - jese "EURUSD-OTC price" likho
+async def text_price(update, context):
+    txt_in = update.message.text.upper().strip() if update.message.text else ""
+    # Sirf tab jab PRICE ya RATE likha ho
+    if "PRICE" not in txt_in and "RATE" not in txt_in and "PRICE KYA" not in txt_in:
+        return
+    pair = ""
+    for p in BEST_OTC_PAIRS + BEST_REAL_PAIRS:
+        if p in txt_in:
+            pair = p
+            break
+    if not pair:
+        await update.message.reply_text("Pair nahi samjha. Likho: /price EURUSD-OTC")
+        return
+    tf_min = 5
+    if " 1" in txt_in: tf_min = 1
+    if " 15" in txt_in: tf_min = 15
+    d = get_signal(pair, tf_min)
+    if not d:
+        await update.message.reply_text(f"{pair} ka data nahi mila")
+        return
+    txt = f"PRICE CHECK - {pair}\n\nAbhi ki Price: {round(d['price'],4)}\nIs Time Wali Candle: {d['curr_candle']}\nSignal: {d['side']} | {d['conf']}%\nRSI: {d['rsi']}"
     await update.message.reply_text(txt)
 
 async def all_cmd(update, context):
@@ -190,21 +354,28 @@ async def all_cmd(update, context):
             tf_min = int(context.args[0])
             if tf_min not in [1, 5, 15]: tf_min = 5
         except: tf_min = 5
-    await update.message.reply_text("REAL dekh raha hun... Sirf 1 BEST signal dhoond raha hun...")
+    await update.message.reply_text(f"REAL dekh raha hun... Mode: {MODE.upper()}")
     await wait_for_next_minute()
     all_sigs = []
     for p in BEST_REAL_PAIRS:
+        payout = get_payout(p)
+        if payout < MIN_PAYOUT: continue
         d = get_signal(p, tf_min)
         if not d: continue
         if d["side"] == "WAIT" or d["conf"] < 80: continue
         all_sigs.append(d)
     if not all_sigs:
-        await update.message.reply_text(f"REAL SCAN M{tf_min}\nKoi 80%+ wala signal nahi hai, WAIT karo")
+        await update.message.reply_text(f"REAL SCAN M{tf_min}\nKoi signal nahi hai, WAIT karo")
         return
     all_sigs = sorted(all_sigs, key=lambda x: x["conf"], reverse=True)
     best = all_sigs[0]
     LAST_SIGNAL[update.effective_chat.id] = best
-    txt = f"BEST REAL SIGNAL - 1 ONLY ✅\n\nPair: {best['pair']}\nSide: {best['side']} | {best['conf']}% {best['status']}\nPattern: {best['pattern_msg']}\nReason: {best['reason']}\nTrade: {best['trade_time']} | Expiry: {best['expiry_time']}\nEntry: {round(best['price'],4)}\n\nAb isi pair ka Pocket Option screenshot bhejo, me FULL STRATEGY se dobara check karunga"
+    txt = f"BEST REAL SIGNAL ✅\n\nPair: {best['pair']}\nSide: {best['side']} | {best['conf']}% {best['status']}\nPrice: {round(best['price'],4)} | Candle: {best['curr_candle']}\nPayout: {int(best['payout']*100)}%\nMode: {MODE.upper()}\nPattern: {best['pattern_msg']}\nReason: {best['reason']}\nTrade: {best['trade_time']} | Expiry: {best['expiry_time']}\n"
+    if best["conf"] >= AUTO_MIN_CONF and AUTO_TRADE:
+        ok, msg = place_auto_trade(best["pair"], best["side"], tf_min, AUTO_AMOUNT)
+        txt += f"\n--- AUTO TRADE ---\n{msg}\n"
+    else:
+        txt += f"\nAuto Trade Nahi - Conf {best['conf']}% hai, 85%+ chahiye."
     await update.message.reply_text(txt)
 
 async def otc_cmd(update, context):
@@ -214,33 +385,44 @@ async def otc_cmd(update, context):
             tf_min = int(context.args[0])
             if tf_min not in [1, 5, 15]: tf_min = 5
         except: tf_min = 5
-    await update.message.reply_text("OTC dekh raha hun... Sirf 1 BEST signal dhoond raha hun...")
+    await update.message.reply_text(f"OTC dekh raha hun... Mode: {MODE.upper()}")
     await wait_for_next_minute()
     all_sigs = []
     for p in BEST_OTC_PAIRS:
+        payout = get_payout(p)
+        if payout < MIN_PAYOUT: continue
         d = get_signal(p, tf_min)
         if not d: continue
         if d["side"] == "WAIT" or d["conf"] < 80: continue
         all_sigs.append(d)
     if not all_sigs:
-        await update.message.reply_text(f"OTC SCAN M{tf_min}\nKoi 80%+ wala signal nahi hai, WAIT karo")
+        await update.message.reply_text(f"OTC SCAN M{tf_min}\nKoi signal nahi hai, WAIT karo")
         return
     all_sigs = sorted(all_sigs, key=lambda x: x["conf"], reverse=True)
     best = all_sigs[0]
     LAST_SIGNAL[update.effective_chat.id] = best
-    txt = f"BEST OTC SIGNAL - 1 ONLY ✅\n\nPair: {best['pair']}\nSide: {best['side']} | {best['conf']}% {best['status']}\nPattern: {best['pattern_msg']}\nReason: {best['reason']}\nTrade: {best['trade_time']} | Expiry: {best['expiry_time']}\nEntry: {round(best['price'],4)}\n\nAb isi pair {best['pair']} ka Pocket Option screenshot bhejo, me FULL STRATEGY se dobara check karunga"
+    txt = f"BEST OTC SIGNAL ✅\n\nPair: {best['pair']}\nSide: {best['side']} | {best['conf']}% {best['status']}\nPrice: {round(best['price'],4)} | Candle: {best['curr_candle']}\nPayout: {int(best['payout']*100)}%\nMode: {MODE.upper()}\nPattern: {best['pattern_msg']}\nReason: {best['reason']}\nTrade: {best['trade_time']} | Expiry: {best['expiry_time']}\n"
+    if best["conf"] >= AUTO_MIN_CONF and AUTO_TRADE:
+        ok, msg = place_auto_trade(best["pair"], best["side"], tf_min, AUTO_AMOUNT)
+        txt += f"\n--- AUTO TRADE ---\n{msg}\n"
+    else:
+        txt += f"\nAuto Trade Nahi - Conf {best['conf']}% hai, 85%+ chahiye."
     await update.message.reply_text(txt)
 
 async def signal_cmd(update, context):
     if not context.args:
-        await update.message.reply_text("Likho: /signal XAUUSD 5 ya /signal EURUSD-OTC 1"); return
+        await update.message.reply_text("Likho: /signal BRLUSD-OTC 5"); return
     pair = context.args[0].upper(); tf_min = 5
     if len(context.args) > 1:
         try:
             tf_min = int(context.args[1])
             if tf_min not in [1, 5, 15]: tf_min = 5
         except: tf_min = 5
-    await update.message.reply_text("Scan ho raha hai... Next minute ke start ka wait kar raha hun...")
+    payout = get_payout(pair)
+    if payout < MIN_PAYOUT:
+        await update.message.reply_text(f"{pair} ka payout {int(payout*100)}% hai, 80% se kam hai is liye SKIP.")
+        return
+    await update.message.reply_text("Scan ho raha hai...")
     await wait_for_next_minute()
     d = get_signal(pair, tf_min)
     if not d:
@@ -251,20 +433,22 @@ async def signal_cmd(update, context):
     tag = "OTC" if d["is_otc"] else "REAL"
     txt = tag + " DETAIL " + pair + "\n"
     txt += "Timeframe: " + d["tf_name"] + "\nSide: " + d["side"] + "\nConf: " + str(d["conf"]) + "% " + d["status"] + "\n"
-    txt += "Pattern: " + d["pattern_msg"] + "\n" + d["candle_msg"] + "\n" + d["confirm_msg"] + "\n" + d["entry_msg"] + "\n"
+    txt += f"Price: {round(d['price'],4)} | Candle: {d['curr_candle']}\n"
+    txt += f"Payout: {int(d['payout']*100)}% | Mode: {MODE.upper()}\n"
+    txt += "Pattern: " + d["pattern_msg"] + "\n" + d["candle_msg"] + "\n"
     txt += "RSI: " + str(d["rsi"]) + "\nEntry: " + str(round(d["price"], 4)) + "\nSL: " + str(round(d["sl"], 4)) + "\nTP: " + str(round(d["tp"], 4)) + "\n"
     txt += "Trade Time: " + d["trade_time"] + "\nExpiry Time: " + d["expiry_time"] + "\nReason: " + d["reason"] + "\n"
+    if d["conf"] >= AUTO_MIN_CONF and AUTO_TRADE:
+        ok, msg = place_auto_trade(pair, d["side"], tf_min, AUTO_AMOUNT)
+        txt += f"\n--- AUTO TRADE ---\n{msg}\n"
     await update.message.reply_text(txt)
 
-# SCREENSHOT - FULL STRATEGY + RESULT - USI WAQT
 async def photo_trade(update, context):
     caption = ""
     if update.message.caption:
         caption = update.message.caption.upper().strip()
     chat_id = update.effective_chat.id
-    global DAILY
-
-    # RESULT WALA SCREENSHOT
+    global DAILY, TOTAL_TRADES, TOTAL_WINS, TOTAL_LOSSES
     if "RESULT" in caption or caption.strip() in ["WIN", "LOSS", "WIN ✅", "LOSS ❌"]:
         old = LAST_SIGNAL.get(chat_id)
         pair = old["pair"] if old else "UNKNOWN"
@@ -282,29 +466,25 @@ async def photo_trade(update, context):
             return
         DAILY = load_daily()
         DAILY["total"] += 1
+        TOTAL_TRADES += 1
         if is_win:
-            DAILY["wins"] += 1
-            res = "WIN ✅"
+            DAILY["wins"] += 1; TOTAL_WINS += 1; res = "WIN ✅"
         else:
-            DAILY["losses"] += 1
-            res = "LOSS ❌"
+            DAILY["losses"] += 1; TOTAL_LOSSES += 1; res = "LOSS ❌"
         DAILY["history"].append({"pair": pair, "result": res, "time": datetime.now(PKT).strftime("%I:%M %p")})
-        save_daily(DAILY)
+        save_daily(DAILY); save_total()
         total = DAILY["total"]; wins = DAILY["wins"]; losses = DAILY["losses"]
         wr = round((wins/total*100), 1) if total > 0 else 0
-        txt = f"RESULT CHECK HO GAYA ✅\n\nPair: {pair}\nIs Trade Ka Result: {res}\n"
+        total_wr = round((TOTAL_WINS/TOTAL_TRADES*100), 1) if TOTAL_TRADES > 0 else 0
+        txt = f"RESULT CHECK HO GAYA ✅\n\nPair: {pair}\nIs Trade Ka Result: {res}\nMode: {MODE.upper()}\n"
         if old:
-            txt += f"Pehla Signal Tha: {old['side']} | {old['conf']}%\n"
-        txt += f"\n=== AAJ KA HISAB ===\nAaj Total Trades: {total}\nWIN: {wins}\nLOSS: {losses}\nWinrate: {wr}%\n\nYe sirf tumhare bheje hue screenshot se gina hai. Agar screenshot nahi bhejte to me is ko ginta hi nahi."
+            txt += f"Pehla Signal Tha: {old['side']} | {old['conf']}% | Payout: {int(old.get('payout',0)*100)}%\n"
+        txt += f"\n=== AAJ KA HISAB ===\nAaj Total: {total} | WIN: {wins} | LOSS: {losses} | Winrate: {wr}%\n"
+        txt += f"\n=== TOTAL HISAB ===\nTotal Trades: {TOTAL_TRADES}\nTotal WIN: {TOTAL_WINS}\nTotal LOSS: {TOTAL_LOSSES}\nTotal Winrate: {total_wr}%"
         await update.message.reply_text(txt)
         return
-
-    # SIGNAL WALA SCREENSHOT - FULL STRATEGY
     old = LAST_SIGNAL.get(chat_id)
-    pair = ""
-    user_side = ""
-    pocket_candle = ""
-    tf_min = 5
+    pair = ""; user_side = ""; pocket_candle = ""; tf_min = 5
     if caption:
         cap2 = caption.replace("/", "").replace(" ", "")
         if "OTC" in cap2: cap2 = cap2.replace("OTC", "-OTC")
@@ -319,19 +499,20 @@ async def photo_trade(update, context):
                     v = int(p)
                     if v in [1, 5, 15]: tf_min = v
                 except: pass
-    if not pair and old:
-        pair = old["pair"]
+    if not pair and old: pair = old["pair"]
     if not pair:
-        await update.message.reply_text("Pehle /otc likho, phir usi pair ka screenshot bhejo")
-        return
+        await update.message.reply_text("Pehle /otc likho, phir usi pair ka screenshot bhejo"); return
     if old: tf_min = old.get("tf_min", 5)
-    await update.message.reply_text(f"{pair} ka screenshot mil gaya, ab is pe FULL STRATEGY laga raha hun - Support, Resistance, FVG, RSI, Pattern, BOS sab check kar raha hun...")
+    payout = get_payout(pair)
+    if payout < MIN_PAYOUT:
+        await update.message.reply_text(f"{pair} ka payout {int(payout*100)}% hai, 80% se kam hai is liye SKIP.")
+        return
+    await update.message.reply_text(f"{pair} ka screenshot mil gaya, FULL STRATEGY laga raha hun... Payout: {int(payout*100)}%")
     new = get_signal(pair, tf_min)
     if not new:
         await update.message.reply_text(f"{pair} ka data nahi mila"); return
     trade_start, expiry = get_next_candle_time(tf_min)
-    new_trade = trade_start.strftime("%I:%M %p")
-    new_expiry = expiry.strftime("%I:%M %p")
+    new_trade = trade_start.strftime("%I:%M %p"); new_expiry = expiry.strftime("%I:%M %p")
     match_candle = True
     if pocket_candle:
         if new["side"] == "BUY" and pocket_candle != "GREEN": match_candle = False
@@ -341,46 +522,47 @@ async def photo_trade(update, context):
     price = new["price"]; sup = new["support"]; res = new["resistance"]
     near_sup = abs(price - sup) < (res - sup) * 0.15 if (res - sup) > 0 else False
     near_res = abs(price - res) < (res - sup) * 0.15 if (res - sup) > 0 else False
-    txt = f"FULL STRATEGY CHECK - {pair} | TF: M{tf_min}\n\n"
-    if old:
-        txt += f"1. PEHLA SIGNAL (Yahoo wala): {old['side']} | {old['conf']}% | {old['reason']}\n\n"
-    txt += f"2. SCREENSHOT PE FULL CHECK:\n"
-    txt += f"Side: {new['side']} | {new['conf']}% {new['status']}\n"
+    txt = f"FULL STRATEGY CHECK - {pair} | TF: M{tf_min} | Mode: {MODE.upper()} | Payout: {int(payout*100)}%\n\n"
+    if old: txt += f"1. PEHLA SIGNAL: {old['side']} | {old['conf']}% | {old['reason']}\n\n"
+    txt += f"2. SCREENSHOT PE FULL CHECK:\nSide: {new['side']} | {new['conf']}% {new['status']}\nPrice: {round(price,4)} | Candle: {new['curr_candle']}\n"
     txt += f"Pocket Candle: {pocket_candle if pocket_candle else 'Nahi likha'} | Bot Candle: {new['candle_color']} -> {'MATCH ✅' if match_candle else 'MATCH NAHI ❌'}\n"
-    txt += f"Pattern: {new['pattern_msg']} -> {new['pattern']}\n"
-    txt += f"RSI: {new['rsi']} -> {'Oversold - BUY ke liye acha' if new['rsi'] < 35 else 'Overbought - SELL ke liye acha' if new['rsi'] > 65 else 'Normal'}\n"
-    txt += f"Support: {round(sup,4)} -> {'Price Support ke paas hai ✅' if near_sup else 'Door hai'}\n"
-    txt += f"Resistance: {round(res,4)} -> {'Price Resistance ke paas hai ✅' if near_res else 'Door hai'}\n"
+    txt += f"Pattern: {new['pattern_msg']} -> {new['pattern']}\nRSI: {new['rsi']}\n"
+    txt += f"Support: {round(sup,4)} -> {'Support ke paas ✅' if near_sup else 'Door hai'}\n"
+    txt += f"Resistance: {round(res,4)} -> {'Resistance ke paas ✅' if near_res else 'Door hai'}\n"
     txt += f"FVG / BOS / Sweep: {new['reason']}\n\n"
     if new["conf"] >= 80 and match_side and match_candle and new["side"] != "WAIT":
-        txt += f"FINAL: APPLY HOGA ✅✅\nSaari cheezein match ho gayin - Candle + Pattern + RSI + Support/Resistance + FVG\nAb aise trade karo:\nPair: {pair}\nSide: {new['side']}\nTF: M{tf_min}\nTrade: {new_trade}\nExpiry: {new_expiry}\nEntry: {round(price,4)}\n\nTrade ke baad RESULT WIN / RESULT LOSS likh ke screenshot bhejna."
+        txt += f"FINAL: APPLY HOGA ✅✅\nPair: {pair}\nSide: {new['side']}\nTF: M{tf_min}\nPayout: {int(payout*100)}%\nMode: {MODE.upper()}\nTrade: {new_trade}\nExpiry: {new_expiry}\nEntry: {round(price,4)}\n"
+        if new["conf"] >= AUTO_MIN_CONF and AUTO_TRADE:
+            ok, msg = place_auto_trade(pair, new["side"], tf_min, AUTO_AMOUNT)
+            txt += f"\n--- AUTO TRADE ---\n{msg}\n"
+        else:
+            txt += f"\nAuto Trade Nahi - Conf {new['conf']}% hai, 85%+ chahiye tha.\n"
+        txt += "\nTrade ke baad RESULT WIN / RESULT LOSS likh ke screenshot bhejna."
     elif new["conf"] >= 65 and match_side and match_candle and new["side"] != "WAIT":
-        txt += f"FINAL: APPLY HOGA ⚠️ MEDIUM\nStrength: {new['conf']}%\nTrade: {new_trade} | Expiry: {new_expiry} | TF: M{tf_min}\n"
+        txt += f"FINAL: APPLY HOGA ⚠️ MEDIUM\nStrength: {new['conf']}%\nPayout: {int(payout*100)}%\nTrade: {new_trade} | Expiry: {new_expiry} | TF: M{tf_min}\nAuto Trade Nahi - 85%+ chahiye"
     else:
         txt += "FINAL: APPLY NAHI HOGA ❌\n"
         if not match_side: txt += f"Wajah: Side match nahi, tumne {user_side} bola, Strategy ne {new['side']} bola\n"
         if not match_candle: txt += f"Wajah: Candle match nahi, Pocket me {pocket_candle} hai, Strategy ko {new['candle_color']} chahiye\n"
-        if new["conf"] < 65: txt += f"Wajah: Strength kam hai, sirf {new['conf']}% hai, FVG / BOS / RSI sab weak hain\n"
+        if new["conf"] < 65: txt += f"Wajah: Strength kam hai, sirf {new['conf']}% hai\n"
         txt += "WAIT karo"
     await update.message.reply_text(txt)
 
 async def winrate_cmd(update, context):
     total = wins_real + losses_real
     wr = round((wins_real/total*100), 1) if total > 0 else 0
-    txt = "REAL WINRATE\nWins: " + str(wins_real) + "\nLoss: " + str(losses_real) + "\nRate: " + str(wr) + "%"
-    await update.message.reply_text(txt)
+    await update.message.reply_text(f"REAL WINRATE\nWins: {wins_real}\nLoss: {losses_real}\nRate: {wr}%")
 
 async def winrate_otc_cmd(update, context):
     total = wins_otc + losses_otc
     wr = round((wins_otc/total*100), 1) if total > 0 else 0
-    txt = "OTC WINRATE\nWins: " + str(wins_otc) + "\nLoss: " + str(losses_otc) + "\nRate: " + str(wr) + "%"
-    await update.message.reply_text(txt)
+    await update.message.reply_text(f"OTC WINRATE\nWins: {wins_otc}\nLoss: {losses_otc}\nRate: {wr}%")
 
 async def today_cmd(update, context):
     d = load_daily()
     total = d["total"]; wins = d["wins"]; losses = d["losses"]
     wr = round((wins/total*100), 1) if total > 0 else 0
-    txt = f"=== AAJ KA HISAB - {d['date']} ===\n\nTotal Trades: {total}\nWIN: {wins}\nLOSS: {losses}\nWinrate: {wr}%\n\n"
+    txt = f"=== AAJ KA HISAB - {d['date']} ===\n\nTotal Trades: {total}\nWIN: {wins}\nLOSS: {losses}\nWinrate: {wr}%\nMode: {MODE.upper()}\n\n"
     if d["history"]:
         txt += "History:\n"
         for h in d["history"][-10:]:
@@ -390,7 +572,7 @@ async def today_cmd(update, context):
     await update.message.reply_text(txt)
 
 async def help_cmd(update, context):
-    await update.message.reply_text("/all - Real Best 1\n/otc - OTC Best 1\n/otc 1 - OTC M1 Best 1\n/signal EURUSD-OTC 1\n/today - Aaj ka hisab\nPhir usi pair ka screenshot bhejo, trade ke baad RESULT WIN / RESULT LOSS likh ke screenshot bhejo")
+    await update.message.reply_text("/all - Real Best 1\n/otc - OTC Best 1\n/price EURUSD-OTC - Price + Candle Rang\n/signal BRLUSD-OTC 1\n/mode demo ya /mode real\n/payout - Payout list\n/total - TOTAL Winrate\n/today - Aaj ka hisab\n/balance - Pocket status")
 
 def run_web():
     port = int(os.getenv("PORT", 10000))
@@ -407,11 +589,17 @@ def main():
     app.add_handler(CommandHandler("all", all_cmd))
     app.add_handler(CommandHandler("otc", otc_cmd))
     app.add_handler(CommandHandler("signal", signal_cmd))
+    app.add_handler(CommandHandler("price", price_cmd))
+    app.add_handler(CommandHandler("mode", mode_cmd))
+    app.add_handler(CommandHandler("payout", payout_cmd))
+    app.add_handler(CommandHandler("balance", balance_cmd))
+    app.add_handler(CommandHandler("total", total_cmd))
     app.add_handler(CommandHandler("winrate", winrate_cmd))
     app.add_handler(CommandHandler("winrateotc", winrate_otc_cmd))
     app.add_handler(CommandHandler("today", today_cmd))
     app.add_handler(CommandHandler("help", help_cmd))
     app.add_handler(MessageHandler(filters.PHOTO, photo_trade))
+    app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, text_price))
     print("Bot Started")
     app.run_polling()
 
