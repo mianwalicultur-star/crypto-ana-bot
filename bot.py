@@ -39,16 +39,13 @@ def connect_pocket():
     if not SSID or len(SSID) < 20:
         return "no_ssid"
     try:
-        # Pocket ka WebSocket
-        ws = websocket.create_connection("wss://api.pocketoption.com/socket.io/?EIO=4&transport=websocket", timeout=10)
-        # Auth bhejna
+        # FIX: api.pocketoption.com nahi, pocketoption.com likha hai
+        ws = websocket.create_connection("wss://pocketoption.com/socket.io/?EIO=4&transport=websocket", timeout=10)
         auth = f'42["auth",{{"session":"{SSID}","isDemo":1}}]'
         ws.send(auth)
         time.sleep(2)
-        # Balance mangna
         ws.send('42["getBalance"]')
         time.sleep(2)
-        # Jo bhi jawab aaye usko check karo
         try:
             res = ws.recv()
             print(f"Pocket jawab: {res[:200]}")
@@ -77,7 +74,6 @@ def place_real_trade(direction):
         if ws is None:
             return False, "WebSocket connect nahi hai, /connect likho"
         dir_api = "call" if direction == "BUY" else "put"
-        # Pocket trade ka format
         payload = f'42["trade",{{"asset":"{PAIR}","amount":{AMOUNT},"direction":"{dir_api}","duration":{TIMEFRAME}}}]'
         ws.send(payload)
         time.sleep(2)
