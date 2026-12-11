@@ -285,7 +285,7 @@ def auto_trade_loop(app):
             except: pass
         except: time.sleep(10);continue
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("👋 NORMAL Bot - M5 - Self-Learning + Maintain Wala!\n\n/start_auto_trade - Bot ON karo\n/status - Poochho kya kar raha hun\n/balance - Balance + Count dekho\n/g7 - Abhi ka Best Signal\n/learn - Bot ne kya seekha hai\n/stop - Band")
+    await update.message.reply_text(" NORMAL Bot - M5 - Self-Learning + Maintain Wala!\n\n/start_auto_trade - Bot ON karo\n/status - Poochho kya kar raha hun\n/balance - Balance + Count dekho\n/g7 - Abhi ka Best Signal\n/learn - Bot ne kya seekha hai\n/stop - Band")
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t,d=get_time()
     if not auto_trading:
