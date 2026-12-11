@@ -33,10 +33,9 @@ VIRTUAL_BALANCE=1000.0;TRADE_AMOUNT=10.0;PAYOUT=0.82
 # 4. Sirf CLOSE hone wali Price dekhi jayegi
 # 5. SELL ki hai to 1 Point bhi upar = HAAR
 #    BUY ki hai to 1 Point bhi neeche = HAAR
-# Isliye Bot ko beech wali Price NAHI dekhni, sirf 5 Mint baad wali dekhni hai
 NO_MANUAL_CLOSE=True
 TRADE_DURATION_MINUTES=5
-# ===== SELF-LEARNING MEMORY - SAVE HOGI, BHOOLEGA NAHI - MAINTAIN HOGI =====
+# ===== SELF-LEARNING MEMORY - SAVE HOGI, BHOOLEGA NAHI =====
 MEMORY_FILE="bot_memory.json"
 PAIR_MEMORY={}
 SETUP_MEMORY={}
@@ -54,7 +53,7 @@ def load_memory():
             total_wins=data.get("total_wins",0)
             total_losses=data.get("total_losses",0)
             VIRTUAL_BALANCE=data.get("balance",1000.0)
-            print(f"🧠 Memory load ho gayi - {len(TRADE_HISTORY)} purani trades yaad hain - Balance {VIRTUAL_BALANCE}")
+            print(f"🧠 Memory load ho gayi - {len(TRADE_HISTORY)} purani trades yaad hain")
     except:
         print("🧠 Nayi Memory - pehli dafa chal raha hai")
         PAIR_MEMORY={};SETUP_MEMORY={};TRADE_HISTORY=[]
@@ -77,26 +76,22 @@ def update_memory(pair,setup,win,reason):
     TRADE_HISTORY.append({"pair":pair,"setup":setup,"win":win,"reason":reason,"time":datetime.now().strftime("%H:%M")})
     if len(TRADE_HISTORY)>50: TRADE_HISTORY.pop(0)
     if total_trades>0 and total_losses>=3 and (total_wins/total_trades)<0.4:
-        if MIN_ACCURACY!=85:
-            MIN_ACCURACY=85
-            print("🧠 Khud ko update kiya - haar raha hun, ab 85% se kam pe signal nahi dunga")
+        if MIN_ACCURACY!=85: MIN_ACCURACY=85
     if total_trades>=5 and (total_wins/total_trades)>0.7:
-        if MIN_ACCURACY!=80:
-            MIN_ACCURACY=80
-            print("🧠 Khud ko update kiya - jeet raha hun, wapas 80% pe aa gaya")
+        if MIN_ACCURACY!=80: MIN_ACCURACY=80
     save_memory()
 def get_pair_penalty(pair):
     if pair in PAIR_MEMORY:
         m=PAIR_MEMORY[pair]
-        if m["last_2"]==["LOSS","LOSS"]: return 20, "⚠️ YE PAIR 2 DAFA LAGATAR HARA HAI - ISKO CHHOR DIYA - SEEKH GAYA"
-        if m["loss"]>=3 and m["win"]==0: return 15, "⚠️ YE PAIR 3 DAFA HARA, 1 DAFA BHI NAHI JEETA - KAMZOR HAI"
+        if m["last_2"]==["LOSS","LOSS"]: return 20, "⚠️ YE PAIR 2 DAFA LAGATAR HARA HAI - ISKO CHHOR DIYA"
+        if m["loss"]>=3 and m["win"]==0: return 15, "⚠️ YE PAIR 3 DAFA HARA, 1 DAFA BHI NAHI JEETA"
     return 0, ""
 def get_setup_bonus(setup):
     if setup in SETUP_MEMORY:
         s=SETUP_MEMORY[setup]
         total=s["win"]+s["loss"]
-        if total>=2 and s["win"]>s["loss"]: return 5, f"✅ YE SETUP {s['win']} DAFA JEETA HAI - EXPERIENCE SE PATA HAI YE ACHHA HAI"
-        if total>=2 and s["loss"]>s["win"]: return -10, f"❌ YE SETUP {s['loss']} DAFA HARA HAI - EXPERIENCE SE PATA HAI YE KHARAB HAI"
+        if total>=2 and s["win"]>s["loss"]: return 5, f"✅ YE SETUP {s['win']} DAFA JEETA HAI"
+        if total>=2 and s["loss"]>s["win"]: return -10, f"❌ YE SETUP {s['loss']} DAFA HARA HAI"
     return 0, ""
 def get_live_price(pair,interval="5m"):
     try:
@@ -144,9 +139,9 @@ def backtest_setup(candles,final):
         total+=1
     if total==0: return 50, "Backtest nahi ho saka"
     rate=int(wins/total*100)
-    if rate>=70: return rate, f"✅ BACKTEST: Pichli {total} Candle me ye Setup {wins} dafa jeeta - {rate}% - Puraana Experience kehta hai ye achha hai"
-    elif rate<=30: return rate, f"❌ BACKTEST: Pichli {total} Candle me ye Setup sirf {wins} dafa jeeta - {rate}% - Puraana Experience kehta hai ye kharab hai"
-    else: return rate, f"➖ BACKTEST: Pichli {total} Candle me {wins} dafa jeeta - {rate}% - Normal hai"
+    if rate>=70: return rate, f"✅ BACKTEST: Pichli {total} Candle me ye Setup {wins} dafa jeeta - {rate}%"
+    elif rate<=30: return rate, f"❌ BACKTEST: Pichli {total} Candle me ye Setup sirf {wins} dafa jeeta - {rate}%"
+    else: return rate, f"➖ BACKTEST: Pichli {total} Candle me {wins} dafa jeeta - {rate}%"
 def get_signal_for_pair(pair):
     price,candles,volumes,source=get_live_price(pair,"5m")
     if price is None or len(candles)<20: return None,None,None,None,0,source,""
@@ -157,12 +152,29 @@ def get_signal_for_pair(pair):
     if trend=="UP": results.append(("TREND",("BUY","Trend Upar")));analysis_txt+="📈 Trend: Upar Hai\n"
     elif trend=="DOWN": results.append(("TREND",("SELL","Trend Neeche")));analysis_txt+="📉 Trend: Neeche Hai\n"
     else: results.append(("TREND",(("BUY" if price>ema21 else "SELL"),"Trend Sideways")));analysis_txt+="➖ Trend: Sideways Hai\n"
-    last20=candles[-20:];sup=min([c["low"] for c in last20]);res=max([c["high"] for c in last20])
-    dist_sup=abs(price-sup)/price*100 if price else 0;dist_res=abs(price-res)/price*100 if price else 0
+    # ===== SUPPORT / RESISTANCE - AB SAHI WALA - ULTA NAHI BOLEGA =====
+    # Support hamesha Price ke NEECHE hota hai - Farsh
+    # Resistance hamesha Price ke UPAR hota hai - Chhat
+    last20=candles[-20:]
+    lows_below=[c["low"] for c in last20 if c["low"] < price]
+    highs_above=[c["high"] for c in last20 if c["high"] > price]
+    sup=max(lows_below) if lows_below else min([c["low"] for c in last20])
+    res=min(highs_above) if highs_above else max([c["high"] for c in last20])
+    dist_sup=abs(price-sup)/price*100 if price else 0
+    dist_res=abs(price-res)/price*100 if price else 0
     setup_type=""
-    if dist_sup<0.05: results.append(("SUPPORT",("BUY",f"Support {sup:.5f} pe hai")));analysis_txt+=f"🟢 Support: {sup:.5f} pe hai\n";setup_type="SUPPORT_BUY"
-    elif dist_res<0.05: results.append(("SUPPORT",("SELL",f"Resistance {res:.5f} pe hai")));analysis_txt+=f"🔴 Resistance: {res:.5f} pe hai\n";setup_type="RESISTANCE_SELL"
-    else: results.append(("SUPPORT",(("BUY" if price>(sup+res)/2 else "SELL"),"Beech me hai")));analysis_txt+=f"➖ Support/Resistance ke beech me hai\n";setup_type="MIDDLE"
+    if dist_sup<0.05 and dist_sup<dist_res:
+        results.append(("SUPPORT",("BUY",f"Support {sup:.5f} pe hai - Farsh pe hai - Upar jayega")))
+        analysis_txt+=f"🟢 Support: {sup:.5f} pe hai - Farsh pe hai - Neeche se Upar jayega - BUY\n"
+        setup_type="SUPPORT_BUY"
+    elif dist_res<0.05 and dist_res<dist_sup:
+        results.append(("SUPPORT",("SELL",f"Resistance {res:.5f} pe hai - Chhat pe hai - Neeche ayega")))
+        analysis_txt+=f"🔴 Resistance: {res:.5f} pe hai - Chhat pe hai - Upar se Neeche ayega - SELL\n"
+        setup_type="RESISTANCE_SELL"
+    else:
+        results.append(("SUPPORT",(("BUY" if price>(sup+res)/2 else "SELL"),"Beech me hai")))
+        analysis_txt+=f"➖ Beech me hai - Support {sup:.5f} neeche hai, Resistance {res:.5f} upar hai\n"
+        setup_type="MIDDLE"
     last=candles[-1];body=abs(last["close"]-last["open"]);candle_range=abs(last["high"]-last["low"]) if last["high"]!=last["low"] else 0.0001
     body_ratio=body/candle_range if candle_range else 0
     if last["close"]>last["open"] and body_ratio>0.6: results.append(("PRICE ACTION",("BUY","Bari Green Candle")));analysis_txt+="🟢 Price Action: Bari Green Candle\n"
@@ -205,7 +217,6 @@ def get_signal_for_pair(pair):
         win_by_1_point=True;analysis_txt+="🎯 1 POINT WALA SETUP: Resistance ke neeche hai - thodi si neeche gayi to jeet\n"
     else:
         analysis_txt+="⚠️ 1 POINT WALA SETUP NAHI HAI - Support/Resistance se door hai\n"
-    # POCKET OPTION RULE - MANUAL CLOSE NAHI HOGA - SIRF AUTO CLOSE
     analysis_txt+="📌 POCKET RULE: Trade 5 Mint baad AUTO Close hogi - Manual Close nahi hoga - Sirf CLOSE wali Price dekhi jayegi\n"
     votes=[s for _,(s,_) in results];buy=votes.count("BUY");sell=votes.count("SELL")
     if buy>sell: final="BUY"
@@ -240,7 +251,7 @@ def scan_all_pairs():
 def auto_trade_loop(app):
     global auto_trading,total_trades,total_wins,total_losses,PAIR,bot_status,daily_signals,daily_date,VIRTUAL_BALANCE,last_status_time
     chat_id=app.bot_data.get("chat_id");import asyncio;bot_status="Chal raha hai - Market dekh raha hun"
-    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🤖 BOT ON HO GAYA - POCKET RULE + SELF-LEARNING WALA!\n\nMarket: NORMAL\nTrade: M5 - 5-5 Wali - 25 sec pehle\nRule: Sirf {MIN_ACCURACY}% se upar - Pura Analysis + Backtest + Experience ke baad\nPairs: 20 Pair\nBalance: ${VIRTUAL_BALANCE:.2f}\n\n📌 POCKET RULE YAAD HAI: Trade 5 Mint baad AUTO Close hogi - Manual Close nahi hoga - SELL hai to 1 Point bhi upar = HAAR"))
+    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🤖 BOT ON HO GAYA - SUPPORT SAHI WALA + POCKET RULE!\n\nMarket: NORMAL\nTrade: M5 - 5-5 Wali - 25 sec pehle\nRule: Sirf {MIN_ACCURACY}% se upar\nPairs: 20 Pair\nBalance: ${VIRTUAL_BALANCE:.2f}\n\n📌 POCKET RULE: Trade 5 Mint baad AUTO Close hogi - Manual Close nahi hoga"))
     except: pass
     while auto_trading:
         try:
@@ -258,24 +269,20 @@ def auto_trade_loop(app):
             if acc<MIN_ACCURACY:
                 if time.time()-last_status_time>1800:
                     last_status_time=time.time()
-                    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"⏳ MARKET THODI KHARAB HAI - WAIT KAR RAHA HUN\n\nBest: {p} - {sig} - {acc}%\n{MIN_ACCURACY}% se kam hai, isliye Signal nahi diya.\nBacktest + Experience se check kar raha hun.\n\nBalance: ${VIRTUAL_BALANCE:.2f}"))
+                    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"⏳ MARKET THODI KHARAB HAI - WAIT KAR RAHA HUN\n\nBest: {p} - {sig} - {acc}%\n{MIN_ACCURACY}% se kam hai, isliye Signal nahi diya.\n\nBalance: ${VIRTUAL_BALANCE:.2f}"))
                     except: pass
                 time.sleep(35);continue
             daily_signals+=1;total_trades+=1;PAIR=p
             entry_dt=next_candle_dt;exit_dt=entry_dt+timedelta(minutes=5)
             entry_time_str=entry_dt.strftime("%I:%M:%S %p");exit_time_str=exit_dt.strftime("%I:%M:%S %p");entry_date_str=entry_dt.strftime("%d-%m-%Y")
             price_txt=f"{price:.5f}" if price else "N/A"
-            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🚨 SIGNAL #{total_trades} - 25 SEC PEHLE! JALDI LAGAO! ({daily_signals} Aaj)\n\n⚠️ ABHI LAGAO - {sec_left} sec me nayi Candle shuru hogi!\n\nMarket: NORMAL\nPair: {PAIR} ⭐\nPrice Abhi: {price_txt}\nSignal: {sig} {'🟢 CALL / BUY' if sig=='BUY' else '🔴 PUT / SELL'}\nAmount: ${TRADE_AMOUNT}\nTrade: M5 - PURI 5 Mint\n\n🕯️ ENTRY: {entry_time_str}\n📅 DATE: {entry_date_str}\n⏰ BAND HOGI: {exit_time_str} - AUTO CLOSE HOGI\n\n⚠️ YAAD RAKHO: Trade 5 Mint baad AUTO Close hogi - Tum apni marzi se band nahi kar sakte - Sirf CLOSE wali Price dekhi jayegi - SELL hai to 1 Point bhi upar = HAAR - BUY hai to 1 Point bhi neeche = HAAR\n\n💰 Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Count: {total_wins} Pass ✅ / {total_losses} Fail ❌\nAccuracy: {acc}% - Pura Analysis + Backtest + Experience ke baad ✅\n\nPURA ANALYSIS + BACKTEST + SEEKHNA:\n{detail}\n\n👉 ABHI Pocket me ja ke {PAIR} pe {sig} lagao! Bas 1 point upar/neeche chahiye!"))
+            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🚨 SIGNAL #{total_trades} - 25 SEC PEHLE! JALDI LAGAO! ({daily_signals} Aaj)\n\n⚠️ ABHI LAGAO - {sec_left} sec me nayi Candle shuru hogi!\n\nMarket: NORMAL\nPair: {PAIR} ⭐\nPrice Abhi: {price_txt}\nSignal: {sig} {'🟢 CALL / BUY' if sig=='BUY' else '🔴 PUT / SELL'}\nAmount: ${TRADE_AMOUNT}\nTrade: M5 - PURI 5 Mint\n\n🕯️ ENTRY: {entry_time_str}\n📅 DATE: {entry_date_str}\n⏰ BAND HOGI: {exit_time_str} - AUTO CLOSE HOGI\n\n⚠️ YAAD RAKHO: Trade 5 Mint baad AUTO Close hogi - Tum apni marzi se band nahi kar sakte - Sirf CLOSE wali Price dekhi jayegi - SELL hai to 1 Point bhi upar = HAAR - BUY hai to 1 Point bhi neeche = HAAR\n\n💰 Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Count: {total_wins} Pass ✅ / {total_losses} Fail ❌\nAccuracy: {acc}% ✅\n\nPURA ANALYSIS:\n{detail}\n\n👉 ABHI Pocket me ja ke {PAIR} pe {sig} lagao! Bas 1 point upar/neeche chahiye!"))
             except: pass
             time.sleep(sec_left+310)
             exit_price,_,_,_=get_live_price(PAIR,"5m");close_time,_=get_time()
             if exit_price is None: continue
             exit_txt=f"{exit_price:.5f}" if exit_price else "N/A";win=False;draw=False
             # ===== POCKET OPTION RULE - MANUAL CLOSE NAHI HOGA =====
-            # Trade 5 Mint baad AUTO Close hogi, hum beech me band nahi kar sakte
-            # Isliye sirf Exit Price ko Entry se compare karo - beech ki Price bhool jao
-            # SELL hai aur Exit 1 Point bhi upar hai to HAAR - chahe beech me kitni neeche gayi ho
-            # BUY hai aur Exit 1 Point bhi neeche hai to HAAR - chahe beech me kitni upar gayi ho
             if exit_price==price: draw=True
             elif sig=="BUY" and exit_price>price: win=True
             elif sig=="SELL" and exit_price<price: win=True
@@ -286,17 +293,17 @@ def auto_trade_loop(app):
                 continue
             if win:
                 total_wins+=1;profit=TRADE_AMOUNT*PAYOUT;VIRTUAL_BALANCE+=profit;result_txt=f"✅ PASS HO GAYI! WIN +${profit:.2f}"
-                learn_reason=f"JEETA - Entry {price_txt} se Exit {exit_txt} - {sig} sahi tha - 5 Mint baad AUTO Close hui, 1 Point wala Rule jeet gaya - Ye setup dobara dunga"
+                learn_reason=f"JEETA - Entry {price_txt} se Exit {exit_txt} - {sig} sahi tha - 5 Mint baad AUTO Close hui"
                 update_memory(PAIR,setup,True,learn_reason)
-                learn_msg=f"\n\n🧠 SEEKH LIYA + SAVE KAR LIYA: Ye setup jeet gaya! 5 Mint baad AUTO Close hui, 1 Point wala Rule kaam kiya. Agli dafa bhi yehi setup dunga. Experience +1 - Maintain ho gaya."
+                learn_msg=f"\n\n🧠 SEEKH LIYA + SAVE KAR LIYA: Ye setup jeet gaya! Agli dafa bhi yehi setup dunga."
             else:
                 total_losses+=1;VIRTUAL_BALANCE-=TRADE_AMOUNT;result_txt=f"❌ FAIL HO GAYI! LOSS -${TRADE_AMOUNT:.2f}"
                 if sig=="BUY":
-                    galti="BUY liya tha lekin 5 Mint baad AUTO Close pe Price neeche thi - 1 Point bhi neeche = HAAR - Manual Close ka option hi nahi tha - Agli dafa is Pair pe is Setup pe kam bharosa karunga - Khud ko update kar liya"
+                    galti="BUY liya tha lekin 5 Mint baad AUTO Close pe Price neeche thi - 1 Point bhi neeche = HAAR - Manual Close ka option hi nahi tha"
                 else:
-                    galti="SELL liya tha lekin 5 Mint baad AUTO Close pe Price upar thi - 1 Point bhi upar = HAAR - Manual Close ka option hi nahi tha - Agli dafa is Pair pe is Setup pe kam bharosa karunga - Khud ko update kar liya"
+                    galti="SELL liya tha lekin 5 Mint baad AUTO Close pe Price upar thi - 1 Point bhi upar = HAAR - Manual Close ka option hi nahi tha"
                 update_memory(PAIR,setup,False,galti)
-                learn_msg=f"\n\n🧠 SEEKH LIYA + SAVE KAR LIYA: {galti}\nExperience me likh liya + Save kar diya - Agli dafa ye galti nahi karunga. Maintain ho gaya."
+                learn_msg=f"\n\n🧠 SEEKH LIYA + SAVE KAR LIYA: {galti}"
             winrate=int(total_wins/total_trades*100) if total_trades>0 else 0
             try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🏁 SIGNAL #{total_trades} CLOSE! - AUTO CLOSE HUI\nPair: {PAIR}\nResult: {result_txt}\nEntry: {price_txt}\nExit: {exit_txt} - 5 Mint baad AUTO Close\nEntry: {entry_time_str} - Close: {close_time}\n\n💰 Balance Ab: ${VIRTUAL_BALANCE:.2f}\n📊 Count: {total_wins} Pass ✅ / {total_losses} Fail ❌\nWinrate: {winrate}%\nAaj: {daily_signals}{learn_msg}"))
             except: pass
@@ -313,27 +320,27 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     p,sig,acc,price,detail,source,setup=scanned[0]
     msg=f"👀 Haan bhai, me dekh raha hun!\n\nStatus: {bot_status}\nTime: {t} - {d}\n\nAbhi Best:\nPair: {p}\nSignal: {sig}\nAccuracy: {acc}%\nPrice: {price:.5f}\n\n"
     if acc>=MIN_ACCURACY: msg+=f"✅ Ye {MIN_ACCURACY}% se upar hai, agli Candle se 25 sec pehle Signal dunga."
-    else: msg+=f"⏳ Ye {acc}% hai, {MIN_ACCURACY}% se kam hai, isliye Signal nahi dunga. Backtest + Experience se check kar raha hun."
+    else: msg+=f"⏳ Ye {acc}% hai, {MIN_ACCURACY}% se kam hai, isliye Signal nahi dunga."
     msg+=f"\n\n💰 Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Count: {total_wins} Pass ✅ / {total_losses} Fail ❌\n📊 Aaj: {daily_signals} Signal"
     await update.message.reply_text(msg)
 async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t,d=get_time();winrate=int(total_wins/total_trades*100) if total_trades>0 else 0
-    await update.message.reply_text(f"💰 BALANCE:\n\nBalance Ab: ${VIRTUAL_BALANCE:.2f}\nShuru: $1000.00\nProfit/Loss: ${VIRTUAL_BALANCE-1000:.2f}\n\n📊 COUNT:\nTotal Signal: {total_trades}\nPass: {total_wins} ✅\nFail: {total_losses} ❌\nWinrate: {winrate}%\nAaj: {daily_signals}\nTime: {t} - {d}\n\n🧠 MIN_ACCURACY Ab: {MIN_ACCURACY}% - Khud ko update kiya hua\n📌 POCKET RULE: Manual Close nahi hoga, 5 Mint baad AUTO Close hogi")
+    await update.message.reply_text(f"💰 BALANCE:\n\nBalance Ab: ${VIRTUAL_BALANCE:.2f}\nShuru: $1000.00\nProfit/Loss: ${VIRTUAL_BALANCE-1000:.2f}\n\n📊 COUNT:\nTotal Signal: {total_trades}\nPass: {total_wins} ✅\nFail: {total_losses} ❌\nWinrate: {winrate}%\nAaj: {daily_signals}\nTime: {t} - {d}\n\n🧠 MIN_ACCURACY Ab: {MIN_ACCURACY}%\n📌 POCKET RULE: Manual Close nahi hoga, 5 Mint baad AUTO Close hogi")
 async def learn_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not TRADE_HISTORY:
-        await update.message.reply_text("🧠 ABHI ME NE KUCH NAHI SEEKHA - ABHI KOI TRADE NAHI HUI.\nJab Trade hogi to me seekhunga - kyu jeeta, kyu hara - aur Save kar lunga.");return
-    msg="🧠 BOT KA EXPERIENCE - ME NE KYA SEEKHA + MAINTAIN KIYA:\n\n"
+        await update.message.reply_text("🧠 ABHI ME NE KUCH NAHI SEEKHA - ABHI KOI TRADE NAHI HUI.");return
+    msg="🧠 BOT KA EXPERIENCE:\n\n"
     msg+="📊 PAIR WISE:\n"
     for pair,m in PAIR_MEMORY.items():
         msg+=f"{pair}: {m['win']} Jeeta ✅ / {m['loss']} Hara ❌ - Last 2: {','.join(m['last_2'])}\n"
     msg+="\n📊 SETUP WISE:\n"
     for setup,s in SETUP_MEMORY.items():
         msg+=f"{setup}: {s['win']} Jeeta ✅ / {s['loss']} Hara ❌\n"
-    msg+="\n📝 AAKHRI 5 TRADE KA EXPERIENCE:\n"
+    msg+="\n📝 AAKHRI 5 TRADE:\n"
     for tr in TRADE_HISTORY[-5:]:
         emoji="✅" if tr["win"] else "❌"
         msg+=f"{emoji} {tr['time']} - {tr['pair']} - {tr['setup']} - {tr['reason'][:80]}\n"
-    msg+=f"\n🧠 MIN_ACCURACY Ab: {MIN_ACCURACY}% - Khud ko update kiya hua"
+    msg+=f"\n🧠 MIN_ACCURACY Ab: {MIN_ACCURACY}%"
     await update.message.reply_text(msg)
 async def g7_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     scanned=scan_all_pairs()
@@ -354,7 +361,7 @@ async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if auto_trading:
         await update.message.reply_text("⚠️ Bot pehle se chal raha hai! /status likh ke dekho.");return
     auto_trading=True;t,d=get_time()
-    await update.message.reply_text(f"🚀 BOT ON HO GAYA - POCKET RULE + SELF-LEARNING WALA!\nMarket: NORMAL\nTrade: M5 - 5-5 Wali\nSignal: 25 sec pehle\nRule: Sirf {MIN_ACCURACY}% se upar - Pura Analysis + Backtest + Experience ke baad\nPairs: 20 Pair\nBalance: ${VIRTUAL_BALANCE:.2f}\nStart: {t} - {d}\n\n📌 POCKET RULE: Trade 5 Mint baad AUTO Close hogi - Manual Close nahi hoga - SELL hai to 1 Point bhi upar = HAAR\n\nAb me har Trade se seekhunga, Save karunga, aur khud ko Update karunga.")
+    await update.message.reply_text(f"🚀 BOT ON HO GAYA - SUPPORT SAHI WALA + POCKET RULE!\nMarket: NORMAL\nTrade: M5 - 5-5 Wali\nSignal: 25 sec pehle\nRule: Sirf {MIN_ACCURACY}% se upar\nPairs: 20 Pair\nBalance: ${VIRTUAL_BALANCE:.2f}\nStart: {t} - {d}\n\n📌 POCKET RULE: Trade 5 Mint baad AUTO Close hogi - Manual Close nahi hoga")
     threading.Thread(target=auto_trade_loop,args=(context.application,),daemon=True).start()
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading,bot_status;auto_trading=False;bot_status="Band ho gaya";t,d=get_time();save_memory()
