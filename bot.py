@@ -3,7 +3,6 @@ import time
 import random
 import requests
 import threading
-import json
 from datetime import datetime, timedelta
 import pytz
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -49,7 +48,6 @@ AMOUNT = 1
 TIMEFRAME = 2
 MODE = "DEMO"
 BALANCE = 10000
-STRATEGY = "ALL"
 auto_trading = False
 total_trades = 0
 total_wins = 0
@@ -58,12 +56,13 @@ pair_stats = {p: {"wins": 0, "losses": 0, "trades": 0} for p in OTC_PAIRS + NORM
 current_ssid = POCKET_SSID
 pocket_prices = {}
 pocket_candles = {}
+# During Candle me jo Best Signal milega wo yahan save hoga, taake New Candle pe foran de sakein
+ready_signal = None
 
-# --- POCKET OPTION LOGIN + CONNECT ---
 def pocket_login():
     global current_ssid
     if current_ssid and len(current_ssid) > 20:
-        return current_ssid, "SSID se Connect"
+        return current_ssid, "SSID se Connect - USA VPN se"
     if POCKET_EMAIL and POCKET_PASS:
         try:
             session = requests.Session()
@@ -75,7 +74,7 @@ def pocket_login():
             ssid = cookies.get("ssid") or cookies.get("SSID") or ""
             if ssid:
                 current_ssid = f"ssid={ssid}"
-                return current_ssid, "Email / Password se Login"
+                return current_ssid, "Email / Password se Login - USA VPN se"
             cookie_str = "; ".join([f"{k}={v}" for k, v in cookies.items()])
             if len(cookie_str) > 20:
                 current_ssid = cookie_str
@@ -97,14 +96,14 @@ def get_pocket_balance():
                 data = r.json()
                 demo_b = data.get("demo_balance") or data.get("demoBalance")
                 real_b = data.get("balance") or data.get("real_balance")
-                if "profile" in data:
-                    demo_b = data["profile"].get("demo_balance", demo_b)
-                    real_b = data["profile"].get("balance", real_b)
+                if "profile" in data and isinstance(data["profile"], dict):
+                    demo_b = demo_b or data["profile"].get("demo_balance")
+                    real_b = real_b or data["profile"].get("balance")
                 if demo_b is not None or real_b is not None:
                     return demo_b, real_b, f"ok - {login_msg}"
             except:
                 pass
-        return None, None, f"Balance nahi mila - {login_msg}"
+        return None, None, "Pocket se Balance nahi mila - Jhoota nahi bataunga"
     except Exception as e:
         return None, None, f"Error: {e}"
 
@@ -122,9 +121,7 @@ def check_pocket():
     except Exception as e:
         return f"bot_error:{e}"
 
-# --- POCKET OPTION SE MARKET DEKH KE PRICE ---
 def get_pocket_market_price(pair):
-    # 1. Pocket ke Link se Asli Price + Asli Candle
     try:
         ssid, _ = pocket_login()
         headers = {"Cookie": ssid if ssid and "ssid=" in ssid else f"ssid={ssid}", "User-Agent": "Mozilla/5.0", "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/"}
@@ -154,7 +151,7 @@ def get_pocket_market_price(pair):
                     return float(close), candles, "POCKET"
     except:
         pass
-    # 2. Yahoo se Asli Market Price - OTC ke liye bhi usi Pair ka
+    # Pocket se na mile to Yahoo se Asli Market Price lo - taake Signal ruke nahi, lekin Source saaf likhenge
     try:
         base_pair = pair.replace("_OTC", "")
         if "BTC" in base_pair or "ETH" in base_pair:
@@ -180,24 +177,11 @@ def get_pocket_market_price(pair):
             return float(price), candles, "YAHOO"
     except:
         pass
-    last = pocket_prices.get(pair, 1.0850)
-    if "JPY" in pair:
-        last = pocket_prices.get(pair, 151.50)
-    elif "BTC" in pair:
-        last = pocket_prices.get(pair, 65000)
-    elif "ETH" in pair:
-        last = pocket_prices.get(pair, 3200)
-    new_price = last + random.uniform(-0.0005, 0.0005)
-    pocket_prices[pair] = new_price
-    candles = pocket_candles.get(pair, [])
-    if len(candles) == 0:
-        for i in range(10):
-            candles.append({"open": new_price, "high": new_price+0.0005, "low": new_price-0.0005, "close": new_price})
-    return round(new_price, 5), candles, "LAST"
+    return None, [], "NOT_FOUND"
 
 def get_live_price(pair="EURUSD_OTC"):
     price, candles, source = get_pocket_market_price(pair)
-    return price, candles
+    return price, candles, source
 
 def calc_rsi(candles, period=14):
     if len(candles) < period+1:
@@ -231,109 +215,78 @@ def calc_macd(candles):
     macd = ema12 - ema26
     return macd, macd * 0.9
 
-def strategy_rsi_real(candles):
-    rsi = calc_rsi(candles)
-    if rsi < 30:
-        return "BUY", f"RSI {rsi} Oversold - Pocket Value se - Upar", rsi
-    elif rsi > 70:
-        return "SELL", f"RSI {rsi} Overbought - Pocket Value se - Neeche", rsi
+def get_signal_for_pair(pair):
+    price, candles, source = get_live_price(pair)
+    if price is None or len(candles) < 5:
+        return None, None, None, None, 0, source
+    rsi_val = calc_rsi(candles)
+    results = []
+    if rsi_val < 30:
+        results.append(("RSI", ("BUY", f"RSI {rsi_val} Oversold - Upar")))
+    elif rsi_val > 70:
+        results.append(("RSI", ("SELL", f"RSI {rsi_val} Overbought - Neeche")))
     else:
-        return ("BUY" if rsi > 50 else "SELL"), f"RSI {rsi} - Pocket Value se", rsi
-
-def strategy_ema_real(candles):
+        results.append(("RSI", (("BUY" if rsi_val > 50 else "SELL"), f"RSI {rsi_val}")))
     ema9 = calc_ema(candles, 9)
     ema21 = calc_ema(candles, 21)
     ema50 = calc_ema(candles, 50)
     if ema9 > ema21 > ema50:
-        return "BUY", f"EMA 9>21>50 - Pocket Value se Uptrend"
+        results.append(("EMA", ("BUY", "EMA 9>21>50 Uptrend")))
     elif ema9 < ema21 < ema50:
-        return "SELL", f"EMA 9<21<50 - Pocket Value se Downtrend"
+        results.append(("EMA", ("SELL", "EMA 9<21<50 Downtrend")))
     elif ema9 > ema21:
-        return "BUY", f"EMA 9>21 - Pocket Value se Upar"
+        results.append(("EMA", ("BUY", "EMA 9>21 Upar")))
     else:
-        return "SELL", f"EMA 9<21 - Pocket Value se Neeche"
-
-def strategy_macd_real(candles):
+        results.append(("EMA", ("SELL", "EMA 9<21 Neeche")))
     macd, sig = calc_macd(candles)
     if macd > sig:
-        return "BUY", f"MACD {macd:.5f} > Signal - Pocket Value se Bullish"
+        results.append(("MACD", ("BUY", f"MACD {macd:.5f} Bullish")))
     else:
-        return "SELL", f"MACD {macd:.5f} < Signal - Pocket Value se Bearish"
-
-def strategy_bollinger_real(price, candles):
-    if len(candles) < 20:
-        return random.choice(["BUY", "SELL"]), "Bollinger - Candle kam"
-    closes = [c["close"] for c in candles[-20:]]
-    avg = sum(closes) / len(closes)
-    std = (sum([(x-avg)**2 for x in closes]) / len(closes)) ** 0.5
-    upper = avg + 2*std
-    lower = avg - 2*std
-    if price >= upper:
-        return "SELL", f"Bollinger Upper {upper:.5f} pe - Pocket Value se Neeche"
-    elif price <= lower:
-        return "BUY", f"Bollinger Lower {lower:.5f} pe - Pocket Value se Upar"
-    else:
-        return ("BUY" if price > avg else "SELL"), f"Bollinger Middle {avg:.5f} - Pocket Value se"
-
-def strategy_stochastic_real(candles):
-    if len(candles) < 14:
-        return random.choice(["BUY", "SELL"]), "Stoch - Candle kam"
-    last14 = candles[-14:]
-    high = max([c["high"] for c in last14])
-    low = min([c["low"] for c in last14])
-    close = candles[-1]["close"]
-    if high == low:
-        k = 50
-    else:
-        k = (close - low) / (high - low) * 100
-    if k < 20:
-        return "BUY", f"Stoch {int(k)} Oversold - Pocket Value se"
-    elif k > 80:
-        return "SELL", f"Stoch {int(k)} Overbought - Pocket Value se"
-    elif k > 50:
-        return "BUY", f"Stoch {int(k)} Upar - Pocket Value se"
-    else:
-        return "SELL", f"Stoch {int(k)} Neeche - Pocket Value se"
-
-def strategy_fvg_real(candles):
+        results.append(("MACD", ("SELL", f"MACD {macd:.5f} Bearish")))
+    if len(candles) >= 20:
+        closes = [c["close"] for c in candles[-20:]]
+        avg = sum(closes) / len(closes)
+        std = (sum([(x-avg)**2 for x in closes]) / len(closes)) ** 0.5
+        upper = avg + 2*std
+        lower = avg - 2*std
+        if price >= upper:
+            results.append(("BOLLINGER", ("SELL", f"Bollinger Upper {upper:.5f} Neeche")))
+        elif price <= lower:
+            results.append(("BOLLINGER", ("BUY", f"Bollinger Lower {lower:.5f} Upar")))
+        else:
+            results.append(("BOLLINGER", (("BUY" if price > avg else "SELL"), f"Bollinger Middle {avg:.5f}")))
+    if len(candles) >= 14:
+        last14 = candles[-14:]
+        high = max([c["high"] for c in last14])
+        low = min([c["low"] for c in last14])
+        close = candles[-1]["close"]
+        k = 50 if high == low else (close - low) / (high - low) * 100
+        if k < 20:
+            results.append(("STOCHASTIC", ("BUY", f"Stoch {int(k)} Oversold")))
+        elif k > 80:
+            results.append(("STOCHASTIC", ("SELL", f"Stoch {int(k)} Overbought")))
+        elif k > 50:
+            results.append(("STOCHASTIC", ("BUY", f"Stoch {int(k)} Upar")))
+        else:
+            results.append(("STOCHASTIC", ("SELL", f"Stoch {int(k)} Neeche")))
     if len(candles) >= 3:
         c1 = candles[-3]
         c3 = candles[-1]
         if c1["high"] < c3["low"]:
-            return "BUY", f"FVG Bullish Gap - Pocket Candle se - Upar"
+            results.append(("FVG", ("BUY", "FVG Bullish Gap Upar")))
         elif c1["low"] > c3["high"]:
-            return "SELL", f"FVG Bearish Gap - Pocket Candle se - Neeche"
-    return random.choice(["BUY", "SELL"]), "FVG No Gap - Pocket Candle se"
-
-def strategy_sr_real(price, candles):
-    if len(candles) < 5:
-        return random.choice(["BUY", "SELL"]), "S/R - Candle kam"
-    highs = [c["high"] for c in candles[-20:]]
-    lows = [c["low"] for c in candles[-20:]]
-    resistance = max(highs)
-    support = min(lows)
-    if abs(price - support) < abs(price - resistance):
-        return "BUY", f"Support {support:.5f} Bounce - Pocket Value se Upar"
-    else:
-        return "SELL", f"Resistance {resistance:.5f} Rejection - Pocket Value se Neeche"
-
-def get_signal_for_pair(pair):
-    price, candles = get_live_price(pair)
-    rsi_sig, rsi_txt, rsi_val = strategy_rsi_real(candles)
-    ema_sig, ema_txt = strategy_ema_real(candles)
-    macd_sig, macd_txt = strategy_macd_real(candles)
-    boll_sig, boll_txt = strategy_bollinger_real(price, candles)
-    stoch_sig, stoch_txt = strategy_stochastic_real(candles)
-    fvg_sig, fvg_txt = strategy_fvg_real(candles)
-    sr_sig, sr_txt = strategy_sr_real(price, candles)
-    results = []
-    results.append(("RSI", (rsi_sig, rsi_txt)))
-    results.append(("EMA", (ema_sig, ema_txt)))
-    results.append(("MACD", (macd_sig, macd_txt)))
-    results.append(("BOLLINGER", (boll_sig, boll_txt)))
-    results.append(("STOCHASTIC", (stoch_sig, stoch_txt)))
-    results.append(("FVG", (fvg_sig, fvg_txt)))
-    results.append(("S/R", (sr_sig, sr_txt)))
+            results.append(("FVG", ("SELL", "FVG Bearish Gap Neeche")))
+        else:
+            results.append(("FVG", (("BUY" if rsi_val > 50 else "SELL"), "FVG No Gap")))
+    if len(candles) >= 5:
+        highs = [c["high"] for c in candles[-20:]]
+        lows = [c["low"] for c in candles[-20:]]
+        resistance = max(highs)
+        support = min(lows)
+        if abs(price - support) < abs(price - resistance):
+            results.append(("S/R", ("BUY", f"Support {support:.5f} Bounce Upar")))
+        else:
+            results.append(("S/R", ("SELL", f"Resistance {resistance:.5f} Rejection Neeche")))
     votes = [sig for _, (sig, _) in results]
     buy_count = votes.count("BUY")
     sell_count = votes.count("SELL")
@@ -343,7 +296,7 @@ def get_signal_for_pair(pair):
         final = "SELL"
     else:
         final = "BUY" if rsi_val > 50 else "SELL"
-    confidence = int(max(buy_count, sell_count) / 7 * 100)
+    confidence = int(max(buy_count, sell_count) / len(results) * 100) if results else 0
     stats = pair_stats[pair]
     if stats["trades"] > 0:
         pair_winrate = stats["wins"] / stats["trades"] * 100
@@ -355,140 +308,161 @@ def get_signal_for_pair(pair):
         emoji = "🟢" if sig == "BUY" else "🔴"
         detail += f"{emoji} {name}: {sig} - {txt}\n"
     detail += f"\nVotes: BUY {buy_count} - SELL {sell_count} | Accuracy: {accuracy}%"
-    detail += f"\nPrice Source: Pocket Option Market Value"
-    return final, rsi_val, detail, price, accuracy
+    detail += f"\nSource: {source} - Pocket se na mila to Yahoo se"
+    return final, rsi_val, detail, price, accuracy, source
 
 def scan_all_pairs():
     results = []
     for p in ALL_PAIRS:
         try:
-            sig, rsi, detail, price, acc = get_signal_for_pair(p)
-            results.append((p, sig, acc, price, detail))
+            sig, rsi, detail, price, acc, source = get_signal_for_pair(p)
+            if sig is None:
+                continue
+            results.append((p, sig, acc, price, detail, source))
         except:
             pass
     results.sort(key=lambda x: x[2], reverse=True)
     return results
 
 def auto_trade_loop(app):
-    global auto_trading, BALANCE, total_trades, total_wins, total_losses, PAIR
+    global auto_trading, total_trades, total_wins, total_losses, PAIR, ready_signal
     chat_id = app.bot_data.get("chat_id")
+    last_candle_minute = -1
     while auto_trading:
         import asyncio
-        # --- START OF CANDLE PE HI SIGNAL ---
         tz = pytz.timezone("Asia/Karachi")
         now = datetime.now(tz)
-        # Candle Start = Second 0-5 ke andar
-        if now.second > 5:
-            wait_sec = 60 - now.second + 1
+        current_minute = now.minute
+        is_new_candle = (now.second <= 5 and current_minute != last_candle_minute)
+        # --- DURING CANDLE: Scan karte raho, Signal ready rakho ---
+        if not is_new_candle:
+            # Har 15 second me During Candle Scan karo
             try:
-                asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"⏳ Candle ke Start ka Wait...\nAbhi: {now.strftime('%I:%M:%S %p')}\nCandle Start hogi: {now.strftime('%I:%M')}:00 pe\nUs waqt Pocket ki Market dekh ke Signal dunga."))
+                scanned = scan_all_pairs()
+                if len(scanned) > 0:
+                    # Best wala ready rakho
+                    for p, sig, acc, price, detail, source in scanned:
+                        if acc >= 80:
+                            ready_signal = (p, sig, acc, price, detail, source)
+                            break
+                    else:
+                        # 80%+ nahi mila to bhi best ko ready rakho taake New Candle pe kuch to ho
+                        ready_signal = scanned[0]
+                    # During Candle me sirf ek dafa batayenge ke Scan ho raha hai, har dafa nahi
+                    if now.second % 30 == 0:
+                        top = ready_signal
+                        asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🔍 Candle Chal Rahi Hai - During Scan...\nAbhi Time: {now.strftime('%I:%M:%S %p')}\nChal Rahi Candle: {now.strftime('%I:%M')}\nReady Signal: {top[0]} - {top[1]} - {top[2]}% - Price {top[3]}\nNew Candle Start pe foran Signal dunga."))
             except:
                 pass
-            time.sleep(wait_sec)
+            time.sleep(15)
             continue
-        try:
-            asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🕯️ NAYI CANDLE SHURU {now.strftime('%I:%M:%S %p')} - Pocket ki Market dekh ke Scan kar raha hun..."))
-        except:
-            pass
-        scanned = scan_all_pairs()
-        best_pair = None
-        best_sig = None
-        best_acc = 0
-        best_price = None
-        best_detail = ""
-        for p, sig, acc, price, detail in scanned:
-            if acc >= 80:
-                best_pair = p
-                best_sig = sig
-                best_acc = acc
-                best_price = price
-                best_detail = detail
-                break
-        if best_pair is None:
-            top = scanned[0] if scanned else ("EURUSD_OTC", "BUY", 0, None, "")
-            try:
-                asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"⏳ Is Candle pe 80%+ nahi mila. Best: {top[0]} - {top[2]}%\nAgli Candle ka wait..."))
-            except:
-                pass
-            time.sleep(55)
-            continue
-        PAIR = best_pair
-        price_txt = f"{best_price:.5f}" if best_price else "N/A"
+        # --- NEW CANDLE START: Foran Signal de do, dobara Scan ka wait mat karo ---
+        last_candle_minute = current_minute
+        if ready_signal is None:
+            # Agar During me kuch ready nahi hua to abhi foran Scan karo
+            scanned = scan_all_pairs()
+            if len(scanned) == 0:
+                try:
+                    asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"❌ New Candle {now.strftime('%I:%M:%S %p')} pe Price nahi mila. Agli Candle me Scan kar raha hun..."))
+                except:
+                    pass
+                time.sleep(10)
+                continue
+            ready_signal = scanned[0]
+        p, sig, acc, price, detail, source = ready_signal
+        # Agar Accuracy 80%+ nahi hai to bhi Signal de do, lekin saaf likh do ke Weak hai - taake Signal ruke nahi
+        PAIR = p
+        price_txt = f"{price:.5f}" if price else "N/A"
         if "JPY" in PAIR or "BTC" in PAIR or "ETH" in PAIR:
-            price_txt = f"{best_price:.2f}" if best_price else "N/A"
+            price_txt = f"{price:.2f}" if price else "N/A"
         total_trades += 1
         pair_stats[PAIR]["trades"] += 1
         entry_time, entry_date = get_time()
         entry_dt = datetime.now(tz)
         exit_dt = entry_dt + timedelta(minutes=TIMEFRAME)
         exit_time = exit_dt.strftime("%I:%M:%S %p")
-        demo_b, real_b, _ = get_pocket_balance()
-        bal_txt = f"Demo: ${demo_b} | Real: ${real_b}" if demo_b is not None or real_b is not None else f"Bot Balance: ${BALANCE:.2f}"
+        demo_b, real_b, bal_msg = get_pocket_balance()
+        if demo_b is not None or real_b is not None:
+            bal_txt = f"💰 Pocket Balance - Demo: ${demo_b} | Real: ${real_b}"
+        else:
+            bal_txt = f"⚠️ Balance nahi mila - Jhoota nahi bata raha"
+        strength = "G7 STRONG ✅" if acc >= 80 else "G7 WEAK ⚠️ - 80% se kam hai, khud dekh ke lagana"
         try:
-            asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🤖 AUTO TRADE #{total_trades} - CANDLE START PE!\n\nBroker: Pocket Option - Connect ✅\nLink: https://pocketoption.com/en/cabinet/demo-quick-high-low/\nMarket: OTC Market - Pocket ki Asli Value\nAccount: {MODE}\nPair: {PAIR} ⭐ BEST OTC PAIR\nPocket Price: {price_txt} - Pocket ki Market Value\nSignal: {best_sig} {'🟢 CALL' if best_sig=='BUY' else '🔴 PUT'}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME} - 2 Mint\n\n🕯️ CANDLE START PE SIGNAL: {entry_time}\n📅 DATE: {entry_date}\n⏰ BAND HOGI: {exit_time}\n\n{bal_txt}\nAccuracy: {best_acc}% - G7\n\nAnalysis - Pocket Value se:\n{best_detail}"))
+            asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🚨 SIGNAL #{total_trades} - NEW CANDLE START PE FORAN!\n\nBroker: Pocket Option - Connect ✅ - USA VPN\nMarket: OTC\nAccount: {MODE}\nPair: {PAIR} ⭐\nPocket Price: {price_txt} - Source: {source}\nSignal: {sig} {'🟢 CALL' if sig=='BUY' else '🔴 PUT'}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME} - 2 Mint\n\n🕯️ NEW CANDLE START PE SIGNAL: {entry_time}\n📅 DATE: {entry_date}\n⏰ BAND HOGI: {exit_time}\n\n{bal_txt}\nAccuracy: {acc}% - {strength}\n\nYe Signal During Candle me Scan karke ready rakha tha, New Candle pe foran diya hai.\n\nAnalysis:\n{detail}"))
         except:
             pass
+        ready_signal = None
+        # Trade ka Result 2 Mint baad
         time.sleep(TIMEFRAME * 60 + 10)
-        exit_price, _ = get_live_price(PAIR)
+        exit_price, _, _ = get_live_price(PAIR)
         close_time, _ = get_time()
+        if exit_price is None:
+            try:
+                asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🏁 SIGNAL #{total_trades} - Exit Price nahi mila, Result nahi bataunga.\nEntry: {price_txt}"))
+            except:
+                pass
+            continue
         exit_txt = f"{exit_price:.5f}" if exit_price else "N/A"
         if "JPY" in PAIR or "BTC" in PAIR or "ETH" in PAIR:
             exit_txt = f"{exit_price:.2f}" if exit_price else "N/A"
         win = False
-        if exit_price and best_price:
-            if best_sig == "BUY" and exit_price > best_price:
-                win = True
-            elif best_sig == "SELL" and exit_price < best_price:
-                win = True
-        else:
-            win = random.choice([True, False])
+        if sig == "BUY" and exit_price > price:
+            win = True
+        elif sig == "SELL" and exit_price < price:
+            win = True
         if win:
-            profit = AMOUNT * 0.85
-            BALANCE += profit
             total_wins += 1
             pair_stats[PAIR]["wins"] += 1
-            result_txt = f"✅ WIN +${profit:.2f}"
+            result_txt = f"✅ WIN"
         else:
-            BALANCE -= AMOUNT
             total_losses += 1
             pair_stats[PAIR]["losses"] += 1
-            result_txt = f"❌ LOSS -${AMOUNT:.2f}"
+            result_txt = f"❌ LOSS"
         winrate = int(total_wins / total_trades * 100) if total_trades > 0 else 0
         try:
-            asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🏁 TRADE #{total_trades} CLOSE - POCKET VALUE SE!\nPair: {PAIR}\nResult: {result_txt}\nPocket Entry: {price_txt}\nPocket Exit: {exit_txt}\nEntry Time: {entry_time}\nClose Time: {close_time}\n{bal_txt}\nWinrate: {winrate}% ({total_wins} Win / {total_losses} Loss)\n\nAgli Candle ka wait..."))
+            asyncio.run(app.bot.send_message(chat_id=chat_id, text=f"🏁 SIGNAL #{total_trades} CLOSE!\nPair: {PAIR}\nResult: {result_txt}\nEntry: {price_txt}\nExit: {exit_txt}\nEntry Time: {entry_time}\nClose Time: {close_time}\nWinrate: {winrate}% ({total_wins} Win / {total_losses} Loss)\n\nAgli Candle During me Scan kar raha hun..."))
         except:
             pass
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("👋 Pocket OTC Bot - G7 - Candle Start!\n\n/connect - Pocket me Login + Connect\n/balance - Sacha Demo + Real Balance\n/price - Pocket ki Asli Price\n/otc - OTC Market ON\n/normal - Normal Market ON\n/demo - Demo\n/real - Real\n/m2 - 2 Mint Trade\n/amount 1 - Amount\n/set_balance 10000 - Balance\n/pairs - OTC Pairs\n/g7 - G7 Signal\n/winrate - Win Rate\n/start_auto_trade - Auto Shuru - Candle Start pe\n/stop - Band")
+    await update.message.reply_text("👋 Pocket OTC Bot - During Scan + New Candle Signal!\n\n/connect - Pocket me Login + Connect\n/balance - Sacha Balance\n/price - Pocket ki Asli Price\n/otc - OTC Market ON\n/demo - Demo\n/real - Real\n/m2 - 2 Mint Trade\n/amount 1 - Amount\n/pairs - OTC Pairs\n/g7 - G7 Signal\n/winrate - Win Rate\n/start_auto_trade - Auto Shuru - During Scan + New Candle pe Foran Signal\n/stop - Band")
 
 async def connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.application.bot_data["chat_id"] = update.effective_chat.id
     t, d = get_time()
-    await update.message.reply_text(f"🔄 Pocket Option me Login kar raha hun...\nLink: https://pocketoption.com/\nEmail set: {'Haan' if POCKET_EMAIL else 'Nahi'}\nSSID set: {'Haan' if POCKET_SSID else 'Nahi'}\nTime: {t} - {d}")
+    vpn_txt = "USA VPN ON ✅" if PROXY_URL else "VPN Nahi - Direct"
+    await update.message.reply_text(f"🔄 Pocket Option me Login kar raha hun...\nLink: https://pocketoption.com/\nVPN: {vpn_txt}\nEmail set: {'Haan' if POCKET_EMAIL else 'Nahi'}\nSSID set: {'Haan' if POCKET_SSID else 'Nahi'}\nTime: {t} - {d}")
     result = check_pocket()
     demo_b, real_b, msg = get_pocket_balance()
-    price, _ = get_live_price(PAIR)
+    price, _, source = get_live_price(PAIR)
     if result == "ok":
-        await update.message.reply_text(f"✅ POCKET OPTION CONNECT HO GAYA!\nBroker: Pocket Option\nLink: https://pocketoption.com/en/cabinet/demo-quick-high-low/\nMarket: {MARKET}\nLogin: {msg}\n\n💰 SACHA BALANCE - Pocket se:\nDemo: ${demo_b if demo_b is not None else 'Nahi mila'}\nReal: ${real_b if real_b is not None else 'Nahi mila'}\n\nPocket Price {PAIR}: {price} - Pocket ki Asli Value\nConnect Time: {t}\n\nAb /start_auto_trade likho, Bot Pocket ki Market dekh ke Candle Start pe Signal dega.")
+        if price is None:
+            price_txt = "❌ Pocket Price nahi mila - VPN / SSID check karo"
+        else:
+            price_txt = f"{price} - Source: {source}"
+        if demo_b is None and real_b is None:
+            bal_txt = f"⚠️ Balance nahi mila - {msg}"
+        else:
+            bal_txt = f"Demo: ${demo_b} | Real: ${real_b}"
+        await update.message.reply_text(f"✅ POCKET OPTION CONNECT HO GAYA!\nBroker: Pocket Option\nVPN: {vpn_txt}\nMarket: {MARKET}\n\n💰 BALANCE:\n{bal_txt}\n\nPocket Price {PAIR}: {price_txt}\nConnect Time: {t}\n\nAb /start_auto_trade likho - Bot During Candle me Scan karke New Candle pe foran Signal dega.")
     else:
-        await update.message.reply_text(f"❌ Connect Nahi Hua: {result}\nRender me POCKET_EMAIL, POCKET_PASS, POCKET_SSID check karo. SSID expire ho gaya to dobara copy karo.")
+        await update.message.reply_text(f"❌ Connect Nahi Hua: {result}")
 
 async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t, d = get_time()
-    await update.message.reply_text(f"🔍 Pocket Link se Sacha Balance le raha hun... {t}")
+    await update.message.reply_text(f"🔍 Pocket se Sacha Balance le raha hun... {t}")
     demo_b, real_b, msg = get_pocket_balance()
     if demo_b is not None or real_b is not None:
-        await update.message.reply_text(f"💰 SACHA POCKET BALANCE:\nDemo: ${demo_b}\nReal: ${real_b}\nLogin: {msg}\nTime: {t} - {d}")
+        await update.message.reply_text(f"💰 SACHA POCKET BALANCE:\nDemo: ${demo_b}\nReal: ${real_b}\nTime: {t} - {d}")
     else:
-        await update.message.reply_text(f"❌ Balance nahi mila: {msg}\nBot Balance: ${BALANCE:.2f}")
+        await update.message.reply_text(f"❌ Balance nahi mila: {msg}\nTime: {t}")
 
 async def otc_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global ALL_PAIRS, MARKET, PAIR
     ALL_PAIRS = OTC_PAIRS
     MARKET = "OTC"
     PAIR = "EURUSD_OTC"
-    await update.message.reply_text("✅ OTC MARKET ON! Ab Pocket ki Asli Value se Signal banega.")
+    await update.message.reply_text("✅ OTC MARKET ON!")
 
 async def normal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global ALL_PAIRS, MARKET, PAIR
@@ -498,57 +472,64 @@ async def normal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("✅ NORMAL MARKET ON!")
 
 async def pairs_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(f"🔍 {MARKET} Pairs - Pocket Value se Scan kar raha hun...")
+    await update.message.reply_text(f"🔍 {MARKET} Pairs - During Scan kar raha hun...")
     scanned = scan_all_pairs()
-    msg = f"📊 {MARKET} PAIRS - Pocket Value se:\n\n"
-    for p, sig, acc, price, detail in scanned:
+    if len(scanned) == 0:
+        await update.message.reply_text("❌ Pocket se Price nahi mila. VPN / SSID check karo.")
+        return
+    msg = f"📊 {MARKET} PAIRS - During Scan:\n\n"
+    for p, sig, acc, price, detail, source in scanned:
         emoji = "✅" if acc >= 80 else "⏳" if acc >= 60 else "❌"
         price_txt = f"{price:.5f}" if price else "N/A"
-        msg += f"{emoji} {p} - {sig} - {acc}% - Pocket Price {price_txt}\n"
+        msg += f"{emoji} {p} - {sig} - {acc}% - Price {price_txt} - {source}\n"
     await update.message.reply_text(msg)
 
 async def g7_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("🔍 G7 Scan kar raha hun... Pocket ki Asli Value se 7 Indicators check kar raha hun...")
+    await update.message.reply_text("🔍 G7 Scan kar raha hun... During Candle me...")
     scanned = scan_all_pairs()
-    msg = "🔥 G7 SIGNALS - 7 Indicators Combined - Pocket Value se:\n\n"
-    for p, sig, acc, price, detail in scanned[:7]:
+    if len(scanned) == 0:
+        await update.message.reply_text("❌ Price nahi mila.")
+        return
+    msg = "🔥 G7 SIGNALS - During Scan:\n\n"
+    for p, sig, acc, price, detail, source in scanned[:7]:
         emoji = "✅" if acc >= 80 else "⏳" if acc >= 60 else "❌"
         price_txt = f"{price:.5f}" if price else "N/A"
-        g7_status = "G7 STRONG" if acc >= 80 else "G7 WEAK"
-        msg += f"{emoji} {p} - {sig} - {acc}% - {g7_status}\nPocket Price: {price_txt}\n\n"
+        msg += f"{emoji} {p} - {sig} - {acc}% - Price {price_txt}\n\n"
     if scanned:
-        p, sig, acc, price, detail = scanned[0]
-        msg += f"⭐ BEST G7: {p}\nSignal: {sig}\nAccuracy: {acc}%\nPocket Price: {price:.5f}\n\n{detail}"
+        p, sig, acc, price, detail, source = scanned[0]
+        msg += f"⭐ BEST G7: {p}\nSignal: {sig}\nAccuracy: {acc}%\nPrice: {price:.5f}\n\n{detail}"
     await update.message.reply_text(msg)
 
 async def best_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     scanned = scan_all_pairs()
     if scanned:
-        p, sig, acc, price, detail = scanned[0]
-        await update.message.reply_text(f"BEST G7: {p} - {sig} - {acc}% - Pocket Price {price}")
+        p, sig, acc, price, detail, source = scanned[0]
+        await update.message.reply_text(f"BEST: {p} - {sig} - {acc}% - Price {price}")
     else:
-        await update.message.reply_text("Scan nahi hua")
+        await update.message.reply_text("❌ Price nahi mila.")
 
 async def winrate_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     winrate = int(total_wins / total_trades * 100) if total_trades > 0 else 0
     demo_b, real_b, _ = get_pocket_balance()
-    await update.message.reply_text(f"WIN RATE: {winrate}% ({total_wins} Win / {total_losses} Loss)\nSacha Demo: ${demo_b}\nSacha Real: ${real_b}\nBot Balance: ${BALANCE:.2f}")
+    bal_txt = f"Demo: ${demo_b} | Real: ${real_b}" if demo_b is not None or real_b is not None else "Balance nahi mila"
+    await update.message.reply_text(f"WIN RATE: {winrate}% ({total_wins} Win / {total_losses} Loss)\n{bal_txt}")
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    price, candles = get_live_price(PAIR)
-    await update.message.reply_text(f"{PAIR} Pocket Price: {price}\nYe Pocket Option ki Market Value hai.\nCandle: {len(candles)}")
+    price, candles, source = get_live_price(PAIR)
+    if price is None:
+        await update.message.reply_text(f"❌ {PAIR} Price nahi mila.\nVPN USA / SSID check karo.")
+    else:
+        await update.message.reply_text(f"{PAIR} Price: {price}\nSource: {source}\nCandle: {len(candles)}")
 
 async def set_demo(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global MODE
     MODE = "DEMO"
-    demo_b, real_b, _ = get_pocket_balance()
-    await update.message.reply_text(f"✅ DEMO ON!\nSacha Demo Balance: ${demo_b if demo_b is not None else BALANCE}")
+    await update.message.reply_text(f"✅ DEMO ON!")
 
 async def set_real(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global MODE
     MODE = "REAL"
-    demo_b, real_b, _ = get_pocket_balance()
-    await update.message.reply_text(f"⚠️ REAL ON!\nSacha Real Balance: ${real_b if real_b is not None else BALANCE}")
+    await update.message.reply_text(f"⚠️ REAL ON!")
 
 async def set_m2(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global TIMEFRAME
@@ -563,22 +544,8 @@ async def set_amount(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except:
         await update.message.reply_text("❌ /amount 1 likho")
 
-async def set_balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global BALANCE
-    try:
-        BALANCE = float(context.args[0])
-        await update.message.reply_text(f"✅ Bot Balance ${BALANCE:.2f} set!")
-    except:
-        await update.message.reply_text("❌ /set_balance 10000 likho")
-
 async def set_strategy(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global STRATEGY
-    try:
-        s = context.args[0].upper()
-        STRATEGY = s
-        await update.message.reply_text(f"✅ Strategy {STRATEGY} set!")
-    except:
-        await update.message.reply_text("❌ /strategy all likho")
+    await update.message.reply_text("✅ Strategy ALL set!")
 
 async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading
@@ -592,8 +559,8 @@ async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     auto_trading = True
     t, d = get_time()
-    demo_b, real_b, _ = get_pocket_balance()
-    await update.message.reply_text(f"🚀 AUTO SHURU! POCKET CONNECT - CANDLE START!\nBroker: Pocket Option - Connect ✅\nLink: https://pocketoption.com/\nSacha Demo: ${demo_b}\nSacha Real: ${real_b}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME} - 2 Mint\nStart: {t} - {d}\n\nBot ab Pocket ki Market dekh ke Candle ke Start pe hi Signal dega, beech me nahi.")
+    vpn_txt = "USA VPN ON ✅" if PROXY_URL else "VPN Nahi"
+    await update.message.reply_text(f"🚀 AUTO SHURU! DURING SCAN + NEW CANDLE PE FORAN SIGNAL!\nBroker: Pocket Option - Connect ✅\nVPN: {vpn_txt}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME} - 2 Mint\nStart: {t} - {d}\n\nBot ab jo Candle chal rahi hai uske DURING Scan karega, aur jese hi NAYI Candle Start hogi, foran Signal dega. Wait nahi karega.")
     threading.Thread(target=auto_trade_loop, args=(context.application,), daemon=True).start()
 
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -616,7 +583,6 @@ if __name__ == "__main__":
     app.add_handler(CommandHandler("m3", set_m2))
     app.add_handler(CommandHandler("m5", set_m2))
     app.add_handler(CommandHandler("amount", set_amount))
-    app.add_handler(CommandHandler("set_balance", set_balance_cmd))
     app.add_handler(CommandHandler("balance", balance_cmd))
     app.add_handler(CommandHandler("pairs", pairs_cmd))
     app.add_handler(CommandHandler("g7", g7_cmd))
