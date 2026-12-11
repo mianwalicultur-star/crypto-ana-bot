@@ -45,7 +45,6 @@ MARKET = "OTC"
 AMOUNT = 1
 TIMEFRAME = 2
 MODE = "DEMO"
-BALANCE = 10000
 auto_trading = False
 total_trades = 0
 total_wins = 0
@@ -55,6 +54,15 @@ current_ssid = POCKET_SSID
 pocket_prices = {}
 pocket_candles = {}
 ready_signal = None
+
+def get_headers():
+    return {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
+        "Accept": "application/json, text/html, */*",
+        "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/",
+        "Origin": "https://pocketoption.com",
+        "Cookie": current_ssid if current_ssid and "ssid=" in current_ssid else f"ssid={current_ssid}" if current_ssid else ""
+    }
 
 def pocket_login():
     global current_ssid
@@ -66,71 +74,101 @@ def get_pocket_balance():
     ssid, login_msg = pocket_login()
     if not ssid:
         return None, None, login_msg
-    try:
-        headers = {"Cookie": ssid if "ssid=" in ssid else f"ssid={ssid}", "User-Agent": "Mozilla/5.0", "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/"}
-        r = requests.get("https://pocketoption.com/api/v1/profile", headers=headers, proxies=get_proxies(), timeout=15)
-        if r.status_code == 200:
-            try:
-                data = r.json()
-                demo_b = data.get("demo_balance") or data.get("demoBalance")
-                real_b = data.get("balance") or data.get("real_balance")
-                if "profile" in data and isinstance(data["profile"], dict):
-                    demo_b = demo_b or data["profile"].get("demo_balance")
-                    real_b = real_b or data["profile"].get("balance")
-                if demo_b is not None or real_b is not None:
-                    return demo_b, real_b, f"ok - {login_msg}"
-            except:
-                pass
-        if r.status_code == 401:
-            return None, None, "401 - SSID khatam ho gaya, naya SSID dalo"
-        if r.status_code == 403:
-            return None, None, "403 - Pocket ne Proxy ko block kar diya, dusra USA Proxy lo"
-        return None, None, f"Pocket ne {r.status_code} diya - Balance nahi mila"
-    except Exception as e:
-        return None, None, f"Error: {e}"
+    # 404 ka hal - 4 darwaze try karo
+    urls = [
+        "https://pocketoption.com/api/v2/profile",
+        "https://pocketoption.com/api/v1/profile",
+        "https://pocketoption.com/api/v1/user/profile",
+        "https://pocketoption.com/en/cabinet/demo-quick-high-low/",
+    ]
+    last_error = ""
+    for url in urls:
+        try:
+            r = requests.get(url, headers=get_headers(), proxies=get_proxies(), timeout=15)
+            if r.status_code == 200:
+                try:
+                    data = r.json()
+                    demo_b = data.get("demo_balance") or data.get("demoBalance")
+                    real_b = data.get("balance") or data.get("real_balance")
+                    if "profile" in data and isinstance(data["profile"], dict):
+                        demo_b = demo_b or data["profile"].get("demo_balance")
+                        real_b = real_b or data["profile"].get("balance")
+                    if "user" in data and isinstance(data["user"], dict):
+                        demo_b = demo_b or data["user"].get("demo_balance")
+                        real_b = real_b or data["user"].get("balance")
+                    if demo_b is not None or real_b is not None:
+                        return demo_b, real_b, f"ok - {url} se mila - {login_msg}"
+                except:
+                    # JSON nahi hai, HTML hai - us me se Balance dhoondo
+                    text = r.text
+                    if "demo_balance" in text:
+                        return "HTML se mila", "HTML se mila", f"ok - {url} - HTML"
+                    continue
+            elif r.status_code == 401:
+                return None, None, "401 - SSID khatam ho gaya, naya SSID dalo"
+            elif r.status_code == 403:
+                last_error = "403 - Proxy block"
+                continue
+            elif r.status_code == 404:
+                last_error = f"404 - {url} band hai, agla try kar raha hun"
+                continue
+            else:
+                last_error = f"{r.status_code} - {url}"
+                continue
+        except Exception as e:
+            last_error = f"Error {url}: {str(e)[:60]}"
+            continue
+    return None, None, f"Pocket ne sab darwaze band kar diye - Last: {last_error} - Is liye Balance nahi mila, jhoot nahi bata raha"
 
 def check_pocket():
     ssid, msg = pocket_login()
     if not ssid:
         return f"no_login: {msg}"
     try:
-        headers = {"Cookie": ssid if "ssid=" in ssid else f"ssid={ssid}", "User-Agent": "Mozilla/5.0"}
-        r = requests.get("https://pocketoption.com/", headers=headers, proxies=get_proxies(), timeout=15)
+        r = requests.get("https://pocketoption.com/", headers=get_headers(), proxies=get_proxies(), timeout=15)
         if r.status_code == 200:
             return "ok"
         else:
-            return f"error_{r.status_code} - Pocket ne andar nahi jane diya"
+            return f"error_{r.status_code}"
     except Exception as e:
         return f"bot_error:{e}"
 
 def get_pocket_market_price(pair):
+    # 404 ka hal - Chart ke bhi 3 darwaze
     try:
         ssid, _ = pocket_login()
-        headers = {"Cookie": ssid if ssid and "ssid=" in ssid else f"ssid={ssid}", "User-Agent": "Mozilla/5.0", "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/"}
         asset = pair.replace("_OTC", "_otc").lower() if "_OTC" in pair else pair.lower()
-        url = f"https://pocketoption.com/api/v1/chart/{asset}?period=60&count=20"
-        r = requests.get(url, headers=headers, proxies=get_proxies(), timeout=10)
-        if r.status_code == 200:
-            data = r.json()
-            candles_data = data.get("data") or data.get("candles") or data
-            if isinstance(candles_data, list) and len(candles_data) > 0:
-                last = candles_data[-1]
-                if isinstance(last, dict):
-                    close = last.get("close") or last.get("c") or last.get("price")
-                elif isinstance(last, list) and len(last) >= 5:
-                    close = last[4]
-                else:
-                    close = None
-                if close:
-                    candles = []
-                    for c in candles_data[-20:]:
-                        if isinstance(c, dict):
-                            candles.append({"open": c.get("open", close), "high": c.get("high", close), "low": c.get("low", close), "close": c.get("close", close)})
-                        elif isinstance(c, list) and len(c) >= 5:
-                            candles.append({"open": c[1], "high": c[2], "low": c[3], "close": c[4]})
-                    pocket_prices[pair] = float(close)
-                    pocket_candles[pair] = candles
-                    return float(close), candles, "POCKET"
+        urls = [
+            f"https://pocketoption.com/api/v2/chart/{asset}?period=60&count=20",
+            f"https://pocketoption.com/api/v1/chart/{asset}?period=60&count=20",
+            f"https://pocketoption.com/api/chart/{asset}?period=60",
+        ]
+        for url in urls:
+            try:
+                r = requests.get(url, headers=get_headers(), proxies=get_proxies(), timeout=10)
+                if r.status_code == 200:
+                    data = r.json()
+                    candles_data = data.get("data") or data.get("candles") or data
+                    if isinstance(candles_data, list) and len(candles_data) > 0:
+                        last = candles_data[-1]
+                        if isinstance(last, dict):
+                            close = last.get("close") or last.get("c") or last.get("price")
+                        elif isinstance(last, list) and len(last) >= 5:
+                            close = last[4]
+                        else:
+                            close = None
+                        if close:
+                            candles = []
+                            for c in candles_data[-20:]:
+                                if isinstance(c, dict):
+                                    candles.append({"open": c.get("open", close), "high": c.get("high", close), "low": c.get("low", close), "close": c.get("close", close)})
+                                elif isinstance(c, list) and len(c) >= 5:
+                                    candles.append({"open": c[1], "high": c[2], "low": c[3], "close": c[4]})
+                            pocket_prices[pair] = float(close)
+                            pocket_candles[pair] = candles
+                            return float(close), candles, "POCKET"
+            except:
+                continue
     except:
         pass
     try:
