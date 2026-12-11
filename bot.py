@@ -13,9 +13,9 @@ threading.Thread(target=keep_alive,daemon=True).start()
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 TOKEN=os.getenv("TELEGRAM_TOKEN")
-# NAYA FORMAT - NAYA STRUCTURE - NAYI COMMANDS - STRATEGY WOHI
-# STRATEGY: Trend + Support Farsh + Resistance Chhat + RSI
-# OTC: 15 OTC Pair - PRICE: Yahoo + Exchange + History - 3 Jagah se
+# NAYA FORMAT - CHHOTA MESSAGE - 2 HISSO ME - TELEGRAM BLOCK NAHI KAREGA
+# STRATEGY: Trend + Support Farsh + Resistance Chhat + RSI - WOHI
+# OTC: 15 OTC Pair - PRICE: Yahoo + Exchange + History
 # SIGNAL: Jab pucho to foran + Har 5 Mint pe LAZMI - 5,10,15,20,25,30,35,40,45,50,55,60
 # TIMING: 49 pe 50 wali, 54 pe 55 wali, 59 pe 60 wali - 1 Minute pehle
 OTC_PAIRS=["EURUSD_otc","GBPUSD_otc","USDJPY_otc","AUDUSD_otc","USDCAD_otc","EURJPY_otc","NZDUSD_otc","EURGBP_otc","GBPJPY_otc","AUDJPY_otc","EURCHF_otc","USDCHF_otc","AUDCAD_otc","EURAUD_otc","GBPAUD_otc"]
@@ -156,22 +156,25 @@ def scan_all():
         except: pass
     out.sort(key=lambda x: x["acc"],reverse=True);return out
 def make_signal_text(scanned,entry_dt,exit_dt,sec_left):
+    # CHHOTA - Telegram Limit ke andar - Sirf List + BEST ka Analysis
     if not scanned: return "Price nahi mili - Dobara try karo"
     t,d,_=time_str()
     txt=f"OTC SIGNAL - NAYA FORMAT\n\n"
-    txt+=f"Time Abhi: {t}\n"
-    txt+=f"Entry: {entry_dt.strftime('%I:%M:%S %p')} - {entry_dt.strftime('%d-%m-%Y')}\n"
-    txt+=f"Band Hogi: {exit_dt.strftime('%I:%M:%S %p')} - 5 Mint baad AUTO Close\n"
-    txt+=f"{sec_left} sec me nayi Candle shuru hogi - Abhi lagao\n\n"
-    txt+=f"PRIORITY LIST - Maximum wala upar - Humari Marzi:\n\n"
+    txt+=f"Time: {t}\n"
+    txt+=f"Entry: {entry_dt.strftime('%I:%M:%S %p')}\n"
+    txt+=f"Band Hogi: {exit_dt.strftime('%I:%M:%S %p')} - 5 Mint baad\n"
+    txt+=f"{sec_left} sec me nayi Candle - Abhi lagao\n\n"
+    txt+=f"PRIORITY LIST - Maximum wala upar:\n\n"
     for i,a in enumerate(scanned,1):
-        mark=" - BEST - PRIORITY 1 - Isi ko pehle dekho" if i==1 else ""
-        txt+=f"{i}. {a['pair']} - {a['sig']} - {a['acc']}% - {a['price']:.5f} - {a['vol']}{mark}\n"
-    txt+=f"\nPRIORITY 1 WALE KA PURA ANALYSIS:\n{scanned[0]['full']}\n\n"
-    txt+=f"BAAKI SAB KA ANALYSIS:\n\n"
-    for i,a in enumerate(scanned[1:],2):
+        mark=" - BEST" if i==1 else ""
+        txt+=f"{i}. {a['pair']} - {a['sig']} - {a['acc']}% - {a['price']:.5f}{mark}\n"
+    txt+=f"\nBEST WALE KA ANALYSIS:\n{scanned[0]['full']}\n\nBalance: {balance:.2f} | Aaj: {today_sig}"
+    return txt
+def make_baaki_text(scanned):
+    # BAAKI 5 PAIR - Alag Message - Taake lamba na ho
+    txt=f"BAAKI PAIR KA ANALYSIS - 2 se 6 tak:\n\n"
+    for i,a in enumerate(scanned[1:6],2):
         txt+=f"--- {i}. {a['pair']} - {a['sig']} - {a['acc']}% ---\n{a['full']}\n\n"
-    txt+=f"Balance: {balance:.2f} | Aaj: {today_sig} Signal"
     return txt
 def loop_inner(app):
     global is_on,total_sig,total_win,total_loss,today_sig,today_date,last_candle,balance
@@ -189,7 +192,10 @@ def loop_inner(app):
             last_candle=key;today_sig+=1;total_sig+=1
             entry_dt=nxt;exit_dt=entry_dt+timedelta(minutes=5)
             txt=make_signal_text(scanned,entry_dt,exit_dt,sec_left)
-            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=txt))
+            txt2=make_baaki_text(scanned)
+            try:
+                asyncio.run(app.bot.send_message(chat_id=chat_id,text=txt))
+                asyncio.run(app.bot.send_message(chat_id=chat_id,text=txt2))
             except: pass
             time.sleep(sec_left+310)
             best=scanned[0];p=best["pair"];sig=best["sig"];price=best["price"]
@@ -224,6 +230,7 @@ async def cmd_on(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if scanned:
             nxt2,sec2,_=next_candle_info();entry=nxt2;exit_dt=entry+timedelta(minutes=5)
             await update.message.reply_text(f"FORAN SIGNAL - Abhi wali Candle ke liye\n\n{make_signal_text(scanned,entry,exit_dt,sec2)}")
+            await update.message.reply_text(make_baaki_text(scanned))
     except: pass
     threading.Thread(target=loop_main,args=(context.application,),daemon=True).start()
 async def cmd_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -236,6 +243,7 @@ async def cmd_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text("Price nahi mili - 10 sec baad /signal dobara likho");return
     nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
     await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
+    await update.message.reply_text(make_baaki_text(scanned))
 async def cmd_market(update: Update, context: ContextTypes.DEFAULT_TYPE):
     scanned=scan_all()
     if len(scanned)==0:
@@ -252,10 +260,7 @@ async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text("NAYA BOT - OTC - NAYA FORMAT\n\n/on - Bot ON karo\n/off - Bot BAND karo\n/signal - Abhi ka Signal dekho\n/market - Market dikh rahi hai?\n/time - Signal kab aayega?\n/balance - Balance dekho\n\nYa aise bhi likh sakte ho: signal, all pair, OTC - Sab pe Signal hi aayega\n\nKaam: Har 5 Mint pe Signal - 5,10,15,20,25,30,35,40,45,50,55,60 - 1 Minute pehle\nStrategy: Trend + Support Farsh + Resistance Chhat + RSI - Wohi purani")
 async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     txt=(update.message.text or "").lower()
-    # JAB BHI TUM KUCH BHI KAHO - SIGNAL HI DENA HAI - BAAT NAHI KARNI
-    # signal, all pair, otc, pair, sare, bhej, do, de - Sab pe Signal
     if "signal" in txt or "all pair" in txt or "allpair" in txt or "otc" in txt or "pair" in txt or "sare" in txt or "saare" in txt or "bhej" in txt or "do" in txt or "de" in txt or "market" in txt or "time" in txt:
-        # Market / Time pucha to pehle HAAN keh ke phir Signal de do
         if "market" in txt:
             await update.message.reply_text("HAAN - Mujhe Market dikh rahi hai - Ab Signal de raha hun...")
         elif "time" in txt:
@@ -269,8 +274,8 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
         nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
         await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
+        await update.message.reply_text(make_baaki_text(scanned))
         return
-    # Kuch aur bhi likha to bhi Signal hi de do
     await update.message.reply_text("Signal de raha hun - 5 sec ruko...")
     scanned=scan_all()
     if len(scanned)==0:
@@ -278,6 +283,7 @@ async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
     await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
+    await update.message.reply_text(make_baaki_text(scanned))
 if __name__=="__main__":
     app=ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start",cmd_start));app.add_handler(CommandHandler("on",cmd_on));app.add_handler(CommandHandler("off",cmd_off));app.add_handler(CommandHandler("signal",cmd_signal));app.add_handler(CommandHandler("market",cmd_market));app.add_handler(CommandHandler("time",cmd_time));app.add_handler(CommandHandler("balance",cmd_balance))
