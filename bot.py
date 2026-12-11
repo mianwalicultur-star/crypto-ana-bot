@@ -21,8 +21,8 @@ def get_proxies():
 def get_time():
     tz=pytz.timezone("Asia/Karachi");now=datetime.now(tz)
     return now.strftime("%I:%M:%S %p"),now.strftime("%d-%m-%Y")
-MARKET="NORMAL";TIMEFRAME=5;MODE="DEMO";MIN_ACCURACY=80;MAX_DAILY_SIGNALS=5
-NORMAL_PAIRS=["EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","EURJPY"]
+MARKET="NORMAL";TIMEFRAME=5;MODE="DEMO";MIN_ACCURACY=80;MAX_DAILY_SIGNALS=100
+NORMAL_PAIRS=["EURUSD","GBPUSD","USDJPY","AUDUSD","USDCAD","EURJPY","NZDUSD","EURGBP","GBPJPY","AUDJPY","EURCHF","USDCHF","GBPCHF","AUDCAD","NZDJPY","EURAUD","GBPAUD","EURCAD","AUDCHF","CADJPY"]
 PAIR="EURUSD";auto_trading=False;total_trades=0;total_wins=0;total_losses=0
 daily_signals=0;daily_date="";bot_status="Band hai";last_status_time=0
 VIRTUAL_BALANCE=1000.0;TRADE_AMOUNT=10.0;PAYOUT=0.82
@@ -112,30 +112,30 @@ def scan_all_pairs():
 def auto_trade_loop(app):
     global auto_trading,total_trades,total_wins,total_losses,PAIR,bot_status,daily_signals,daily_date,VIRTUAL_BALANCE,last_status_time
     chat_id=app.bot_data.get("chat_id");import asyncio;bot_status="Chal raha hai - Market dekh raha hun"
-    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🤖 BOT ON HO GAYA!\n\nMarket: NORMAL\nTrade: M5 - Puri 5 Mint\nRule: Sirf 80% se upar wala Signal\nMax: Din me 5 Signal\nBalance: ${VIRTUAL_BALANCE:.2f} (Virtual)\nHar Trade: ${TRADE_AMOUNT}\n\nSignal jab bhi Market Confirm hoga, tab hi dunga.\n5-10 wale pe bhi dunga, darmiyan wale pe bhi dunga.\n12:05, 12:07, 12:10, 12:21 - jab bhi Confirm ho.\n\nAb me har waqt Market dekh raha hun... 👀"))
+    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🤖 BOT ON HO GAYA!\n\nMarket: NORMAL\nTrade: M5 - Puri 5 Mint\nRule: Sirf 80% se upar wala Signal\nPairs: 20 Pair - Pure ke Pure\nBalance: ${VIRTUAL_BALANCE:.2f} (Virtual)\nHar Trade: ${TRADE_AMOUNT}\n\nSignal jab bhi Market Confirm hoga, tab hi dunga.\n5-10 wale pe bhi, darmiyan wale pe bhi.\nPura din Signal dunga.\nMarket Kharab hogi to bata bhi dunga.\n\nAb me har waqt Market dekh raha hun... 👀"))
     except: pass
     while auto_trading:
         try:
             tz=pytz.timezone("Asia/Karachi");now=datetime.now(tz);today_str=now.strftime("%d-%m-%Y")
             if daily_date!=today_str: daily_date=today_str;daily_signals=0
-            if daily_signals>=MAX_DAILY_SIGNALS:
-                try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"✅ Aaj ke {MAX_DAILY_SIGNALS} Signal pure ho gaye!\nAb me kal tak chup rahunga.\n\nAaj ka Result:\nBalance: ${VIRTUAL_BALANCE:.2f}\nWin: {total_wins} / Loss: {total_losses}"))
-                except: pass
-                time.sleep(3600);continue
             scanned=scan_all_pairs()
             if len(scanned)==0: time.sleep(60);continue
             p,sig,acc,price,detail,source=scanned[0]
             if acc<MIN_ACCURACY:
                 if time.time()-last_status_time>1800:
                     last_status_time=time.time()
-                    try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"👀 Me Market dekh raha hun...\n\nAbhi Best: {p} - {sig} - {acc}%\nLekin {acc}% 80% se kam hai, isliye Signal nahi diya.\nPura Analyze kar raha hun.\n\n/status likh ke pooch sakte ho."))
-                    except: pass
-                time.sleep(60);continue
+                    if acc<50:
+                        try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"⚠️ MARKET KHARAB HAI - SIGNAL NAHI DE RAHA\n\nBhai, abhi Market bilkul Kharab hai.\nMene 20 Pair dekhe, sabse Best bhi sirf {acc}% hai.\n\nPair: {p}\nSignal: {sig}\nAccuracy: {acc}%\n\n80% se kam hai, isliye me Signal NAHI de raha.\nAgar abhi Signal dunga to Loss ho jayega.\n\nMe dekh raha hun, jab Market achi hogi, tabhi Signal dunga.\nTum thoda wait karo. 👀\n\nBalance: ${VIRTUAL_BALANCE:.2f}"))
+                        except: pass
+                    else:
+                        try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"⏳ MARKET THODI KHARAB HAI - WAIT KAR RAHA HUN\n\nBhai, abhi Market thodi Kharab hai.\nBest mila hai: {p} - {sig} - {acc}%\n\n80% se kam hai, isliye Signal nahi diya.\nPura Analyze kar raha hun, Confirmation ka wait kar raha hun.\nJese hi 80% se upar hoga, foran Signal de dunga.\n\nBalance: ${VIRTUAL_BALANCE:.2f}\n\n/status likh ke pooch sakte ho."))
+                        except: pass
+                time.sleep(90);continue
             daily_signals+=1;total_trades+=1;PAIR=p
             entry_dt=datetime.now(pytz.timezone("Asia/Karachi"));exit_dt=entry_dt+timedelta(minutes=5)
             entry_time_str=entry_dt.strftime("%I:%M:%S %p");exit_time_str=exit_dt.strftime("%I:%M:%S %p");entry_date_str=entry_dt.strftime("%d-%m-%Y")
             price_txt=f"{price:.5f}" if price else "N/A"
-            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🚨 SIGNAL #{total_trades} - MARKET CONFIRM! ABHI LAGAO! ({daily_signals}/{MAX_DAILY_SIGNALS})\n\n⚠️ ABHI LAGAO - Market abhi Confirm hua hai!\n5-10 wale pe bhi, darmiyan wale pe bhi - jab bhi Confirm ho.\n\nMarket: NORMAL\nPair: {PAIR} ⭐\nPrice Abhi: {price_txt}\nSignal: {sig} {'🟢 CALL / BUY' if sig=='BUY' else '🔴 PUT / SELL'}\nAmount: ${TRADE_AMOUNT}\nTrade: M5 - PURI 5 Mint\n\n🕯️ ENTRY - ABHI: {entry_time_str}\n📅 DATE: {entry_date_str}\n⏰ BAND HOGI - 5 Mint Baad: {exit_time_str}\n\n💰 Mera Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Aaj ke Signal: {daily_signals}/{MAX_DAILY_SIGNALS}\nAccuracy: {acc}% - 80% se Upar ✅ - Pura Analyze Ho Gaya\n\nAnalysis - 6 Confirmation:\n{detail}\n\n👉 ABHI Pocket me ja ke {PAIR} pe {sig} lagao!"))
+            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🚨 SIGNAL #{total_trades} - MARKET CONFIRM! ABHI LAGAO! ({daily_signals} Aaj)\n\n⚠️ ABHI LAGAO - Market abhi Confirm hua hai!\n5-10 wale pe bhi, darmiyan wale pe bhi - jab bhi Confirm ho.\n\nMarket: NORMAL\nPair: {PAIR} ⭐\nPrice Abhi: {price_txt}\nSignal: {sig} {'🟢 CALL / BUY' if sig=='BUY' else '🔴 PUT / SELL'}\nAmount: ${TRADE_AMOUNT}\nTrade: M5 - PURI 5 Mint\n\n🕯️ ENTRY - ABHI: {entry_time_str}\n📅 DATE: {entry_date_str}\n⏰ BAND HOGI - 5 Mint Baad: {exit_time_str}\n\n💰 Mera Balance: ${VIRTUAL_BALANCE:.2f}\nAccuracy: {acc}% - 80% se Upar ✅ - Pura Analyze Ho Gaya\n\nAnalysis - 6 Confirmation:\n{detail}\n\n👉 ABHI Pocket me ja ke {PAIR} pe {sig} lagao!"))
             except: pass
             time.sleep(310)
             exit_price,_,_=get_live_price(PAIR);close_time,_=get_time()
@@ -151,11 +151,11 @@ def auto_trade_loop(app):
             if win: total_wins+=1;profit=TRADE_AMOUNT*PAYOUT;VIRTUAL_BALANCE+=profit;result_txt=f"✅ WIN +${profit:.2f}"
             else: total_losses+=1;VIRTUAL_BALANCE-=TRADE_AMOUNT;result_txt=f"❌ LOSS -${TRADE_AMOUNT:.2f}"
             winrate=int(total_wins/total_trades*100) if total_trades>0 else 0
-            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🏁 SIGNAL #{total_trades} CLOSE - PURI 5 MINT!\nPair: {PAIR}\nResult: {result_txt}\nEntry: {price_txt}\nExit: {exit_txt}\nEntry Time: {entry_time_str}\nClose Time: {close_time}\n\n💰 Balance Ab: ${VIRTUAL_BALANCE:.2f}\n📊 Winrate: {winrate}% ({total_wins} Win / {total_losses} Loss)\n📊 Aaj ke Signal: {daily_signals}/{MAX_DAILY_SIGNALS}\n\nAb me phir se Market dekh raha hun... 👀"))
+            try: asyncio.run(app.bot.send_message(chat_id=chat_id,text=f"🏁 SIGNAL #{total_trades} CLOSE - PURI 5 MINT!\nPair: {PAIR}\nResult: {result_txt}\nEntry: {price_txt}\nExit: {exit_txt}\nEntry Time: {entry_time_str}\nClose Time: {close_time}\n\n💰 Balance Ab: ${VIRTUAL_BALANCE:.2f}\n📊 Winrate: {winrate}% ({total_wins} Win / {total_losses} Loss)\n📊 Aaj ke Signal: {daily_signals}\n\nAb me phir se Market dekh raha hun... 👀"))
             except: pass
         except: time.sleep(10);continue
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("👋 NORMAL Bot - M5 - 80% Wala!\n\n/start_auto_trade - Bot ON karo\n/status - Poochho kya kar raha hun\n/balance - Balance dekho\n/g7 - Abhi ka Best Signal\n/stop - Band")
+    await update.message.reply_text("👋 NORMAL Bot - M5 - 80% Wala - 20 Pair!\n\n/start_auto_trade - Bot ON karo\n/status - Poochho kya kar raha hun\n/balance - Balance dekho\n/g7 - Abhi ka Best Signal\n/stop - Band")
 async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t,d=get_time()
     if not auto_trading:
@@ -167,16 +167,16 @@ async def status_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     msg=f"👀 Haan bhai, me dekh raha hun!\n\nStatus: {bot_status}\nTime: {t} - {d}\n\nAbhi Best:\nPair: {p}\nSignal: {sig}\nAccuracy: {acc}%\nPrice: {price:.5f}\n\n"
     if acc>=80: msg+=f"✅ Ye 80% se upar hai, thodi der me Signal dunga."
     else: msg+=f"⏳ Ye {acc}% hai, 80% se kam hai, isliye Signal nahi dunga. Puri Confirmation ka wait kar raha hun."
-    msg+=f"\n\n💰 Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Aaj: {daily_signals}/{MAX_DAILY_SIGNALS} Signal\n📊 Total: {total_wins} Win / {total_losses} Loss"
+    msg+=f"\n\n💰 Balance: ${VIRTUAL_BALANCE:.2f}\n📊 Aaj: {daily_signals} Signal\n📊 Total: {total_wins} Win / {total_losses} Loss"
     await update.message.reply_text(msg)
 async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t,d=get_time();winrate=int(total_wins/total_trades*100) if total_trades>0 else 0
-    await update.message.reply_text(f"💰 MERA BALANCE:\n\nBalance: ${VIRTUAL_BALANCE:.2f}\nShuru tha: $1000.00\nProfit/Loss: ${VIRTUAL_BALANCE-1000:.2f}\n\nTotal Trade: {total_trades}\nWin: {total_wins} / Loss: {total_losses}\nWinrate: {winrate}%\nAaj ke Signal: {daily_signals}/{MAX_DAILY_SIGNALS}\nTime: {t} - {d}")
+    await update.message.reply_text(f"💰 MERA BALANCE:\n\nBalance: ${VIRTUAL_BALANCE:.2f}\nShuru tha: $1000.00\nProfit/Loss: ${VIRTUAL_BALANCE-1000:.2f}\n\nTotal Trade: {total_trades}\nWin: {total_wins} / Loss: {total_losses}\nWinrate: {winrate}%\nAaj ke Signal: {daily_signals}\nTime: {t} - {d}")
 async def g7_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     scanned=scan_all_pairs()
     if len(scanned)==0:
         await update.message.reply_text("❌ Price nahi mila.");return
-    msg="🔥 NORMAL - M5 - 80% Wale:\n\n"
+    msg="🔥 NORMAL - M5 - 80% Wale - 20 Pair:\n\n"
     for p,sig,acc,price,detail,source in scanned:
         emoji="✅" if acc>=80 else "⏳" if acc>=60 else "❌";price_txt=f"{price:.5f}" if price else "N/A";msg+=f"{emoji} {p} - {sig} - {acc}% - Price {price_txt}\n"
     if scanned:
@@ -191,7 +191,7 @@ async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if auto_trading:
         await update.message.reply_text("⚠️ Bot pehle se chal raha hai! /status likh ke dekho.");return
     auto_trading=True;t,d=get_time()
-    await update.message.reply_text(f"🚀 BOT ON HO GAYA!\nMarket: NORMAL\nTrade: M5 - PURI Candle\nRule: Sirf 80% se upar wala\nMax: Din me 5 Signal\nBalance: ${VIRTUAL_BALANCE:.2f}\nStart: {t} - {d}\n\nAb me har waqt Market dekh raha hun. Jab bhi Confirm hoga - 5-10 wale pe bhi, darmiyan wale pe bhi - tab hi Signal dunga.")
+    await update.message.reply_text(f"🚀 BOT ON HO GAYA!\nMarket: NORMAL\nTrade: M5 - PURI Candle\nRule: Sirf 80% se upar wala\nPairs: 20 Pair\nBalance: ${VIRTUAL_BALANCE:.2f}\nStart: {t} - {d}\n\nAb me har waqt Market dekh raha hun. Pura din Signal dunga. Market Kharab hogi to bata bhi dunga.")
     threading.Thread(target=auto_trade_loop,args=(context.application,),daemon=True).start()
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading,bot_status;auto_trading=False;bot_status="Band ho gaya";t,d=get_time()
