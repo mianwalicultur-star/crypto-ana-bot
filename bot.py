@@ -1,5 +1,6 @@
 import os
 import time
+import json
 import requests
 import threading
 from datetime import datetime, timedelta
@@ -23,10 +24,9 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, ContextTypes
 
 TOKEN = os.getenv("TELEGRAM_TOKEN")
-POCKET_EMAIL = os.getenv("POCKET_EMAIL", "")
-POCKET_PASS = os.getenv("POCKET_PASS", "")
 POCKET_SSID = os.getenv("POCKET_SSID", "")
 PROXY_URL = os.getenv("PROXY_URL", "")
+POCKET_EMAIL = os.getenv("POCKET_EMAIL", "")
 
 def get_proxies():
     if PROXY_URL and "curl" not in PROXY_URL:
@@ -54,123 +54,157 @@ current_ssid = POCKET_SSID
 pocket_prices = {}
 pocket_candles = {}
 ready_signal = None
+ws_balance = None
 
-def get_headers():
-    return {
-        "User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Mobile Safari/537.36",
-        "Accept": "application/json, text/html, */*",
-        "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/",
-        "Origin": "https://pocketoption.com",
-        "Cookie": current_ssid if current_ssid and "ssid=" in current_ssid else f"ssid={current_ssid}" if current_ssid else ""
-    }
-
-def pocket_login():
-    global current_ssid
-    if current_ssid and len(current_ssid) > 20:
-        return current_ssid, "SSID se Connect - USA VPN se"
-    return None, "Render me SSID nahi mila"
+# ============ WEBSOCKET WALA HISSA - YAHI ASLI JUGAAD HAI ============
+def get_pocket_via_websocket(pair, wait_sec=8):
+    try:
+        import websocket
+        import ssl
+        asset = pair.replace("_OTC", "_otc").lower() if "_OTC" in pair else pair.lower()
+        # Pocket ka WebSocket darwaza
+        ws_urls = [
+            "wss://pocketoption.com/cabinet/demo-quick-high-low/",
+            "wss://api.pocketoption.com/",
+            "wss://pocketoption.com/api/v1/ws",
+        ]
+        result_price = None
+        result_candles = []
+        result_balance = None
+        def on_message(ws, msg):
+            nonlocal result_price, result_candles, result_balance
+            try:
+                if msg.startswith("42"):
+                    data_str = msg[2:]
+                    data = json.loads(data_str)
+                    # data [event, payload] hota hai
+                    if isinstance(data, list) and len(data) >= 2:
+                        event = data[0]
+                        payload = data[1]
+                        if event == "updateStream" or event == "update":
+                            # Price update
+                            if isinstance(payload, dict):
+                                p = payload.get("price") or payload.get("close") or payload.get("value")
+                                if p:
+                                    result_price = float(p)
+                        if event == "profile" or event == "balance":
+                            if isinstance(payload, dict):
+                                b = payload.get("demo_balance") or payload.get("balance")
+                                if b:
+                                    result_balance = b
+                        if event == "candles" or event == "chart":
+                            if isinstance(payload, list):
+                                for c in payload[-20:]:
+                                    if isinstance(c, dict):
+                                        result_candles.append({"open": c.get("open"), "high": c.get("high"), "low": c.get("low"), "close": c.get("close")})
+                                    elif isinstance(c, list) and len(c) >= 5:
+                                        result_candles.append({"open": c[1], "high": c[2], "low": c[3], "close": c[4]})
+                elif msg.startswith("40"):
+                    # Connected - ab auth bhejo
+                    auth_msg = f'42["auth",{{"session":"{current_ssid}","uid":146057432}}]'
+                    try:
+                        ws.send(auth_msg)
+                    except:
+                        pass
+                    # Asset subscribe karo
+                    sub_msg = f'42["subscribe",{{"asset":"{asset}"}}]'
+                    try:
+                        ws.send(sub_msg)
+                    except:
+                        pass
+                    # Balance mango
+                    bal_msg = f'42["getBalance",{{}}]'
+                    try:
+                        ws.send(bal_msg)
+                    except:
+                        pass
+            except:
+                pass
+        def on_open(ws):
+            # Pehle 40 bhejna hota hai
+            try:
+                ws.send("40")
+            except:
+                pass
+        for ws_url in ws_urls:
+            try:
+                result_price = None
+                ws = websocket.create_connection(ws_url, timeout=10, sslopt={"cert_reqs": ssl.CERT_NONE}, header={"User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36", "Origin": "https://pocketoption.com", "Cookie": f"ssid={current_ssid}"})
+                # Thodi der suno
+                ws.settimeout(2)
+                start = time.time()
+                # Open bhejo
+                try:
+                    ws.send("40")
+                except:
+                    pass
+                while time.time() - start < wait_sec:
+                    try:
+                        msg = ws.recv()
+                        on_message(ws, msg)
+                        if result_price:
+                            break
+                    except:
+                        # Timeout - dobara auth bhejo
+                        try:
+                            ws.send(f'42["auth",{{"session":"{current_ssid}"}}]')
+                            ws.send(f'42["subscribe",{{"asset":"{asset}"}}]')
+                        except:
+                            pass
+                        continue
+                ws.close()
+                if result_price:
+                    return result_price, result_candles if result_candles else [{"open": result_price, "high": result_price, "low": result_price, "close": result_price}]*10, result_balance, "POCKET-WS"
+            except Exception as e:
+                continue
+        return None, [], None, "WS_FAIL"
+    except Exception as e:
+        return None, [], None, f"WS_ERROR: {e}"
 
 def get_pocket_balance():
-    ssid, login_msg = pocket_login()
-    if not ssid:
-        return None, None, login_msg
-    # 404 ka hal - 4 darwaze try karo
+    # Pehle WebSocket se try karo
+    price, candles, bal, src = get_pocket_via_websocket(PAIR, wait_sec=5)
+    if bal is not None:
+        return bal, bal, f"ok - WebSocket se mila - {src}"
+    # Agar WebSocket se na mile to purana REST try karo
     urls = [
         "https://pocketoption.com/api/v2/profile",
         "https://pocketoption.com/api/v1/profile",
-        "https://pocketoption.com/api/v1/user/profile",
-        "https://pocketoption.com/en/cabinet/demo-quick-high-low/",
     ]
-    last_error = ""
     for url in urls:
         try:
-            r = requests.get(url, headers=get_headers(), proxies=get_proxies(), timeout=15)
+            headers = {"User-Agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 Chrome/158.0.0.0 Mobile Safari/537.36", "Referer": "https://pocketoption.com/en/cabinet/demo-quick-high-low/", "Cookie": f"ssid={current_ssid}"}
+            r = requests.get(url, headers=headers, proxies=get_proxies(), timeout=10)
             if r.status_code == 200:
-                try:
-                    data = r.json()
-                    demo_b = data.get("demo_balance") or data.get("demoBalance")
-                    real_b = data.get("balance") or data.get("real_balance")
-                    if "profile" in data and isinstance(data["profile"], dict):
-                        demo_b = demo_b or data["profile"].get("demo_balance")
-                        real_b = real_b or data["profile"].get("balance")
-                    if "user" in data and isinstance(data["user"], dict):
-                        demo_b = demo_b or data["user"].get("demo_balance")
-                        real_b = real_b or data["user"].get("balance")
-                    if demo_b is not None or real_b is not None:
-                        return demo_b, real_b, f"ok - {url} se mila - {login_msg}"
-                except:
-                    # JSON nahi hai, HTML hai - us me se Balance dhoondo
-                    text = r.text
-                    if "demo_balance" in text:
-                        return "HTML se mila", "HTML se mila", f"ok - {url} - HTML"
-                    continue
-            elif r.status_code == 401:
-                return None, None, "401 - SSID khatam ho gaya, naya SSID dalo"
-            elif r.status_code == 403:
-                last_error = "403 - Proxy block"
-                continue
-            elif r.status_code == 404:
-                last_error = f"404 - {url} band hai, agla try kar raha hun"
-                continue
-            else:
-                last_error = f"{r.status_code} - {url}"
-                continue
-        except Exception as e:
-            last_error = f"Error {url}: {str(e)[:60]}"
+                data = r.json()
+                demo_b = data.get("demo_balance") or data.get("demoBalance")
+                real_b = data.get("balance") or data.get("real_balance")
+                if demo_b is not None:
+                    return demo_b, real_b, f"ok - REST {url}"
+        except:
             continue
-    return None, None, f"Pocket ne sab darwaze band kar diye - Last: {last_error} - Is liye Balance nahi mila, jhoot nahi bata raha"
+    return None, None, "WebSocket + REST dono band - Pocket ne andar nahi jane diya"
 
 def check_pocket():
-    ssid, msg = pocket_login()
-    if not ssid:
-        return f"no_login: {msg}"
+    if not current_ssid or len(current_ssid) < 20:
+        return "no_login: SSID nahi hai"
     try:
-        r = requests.get("https://pocketoption.com/", headers=get_headers(), proxies=get_proxies(), timeout=15)
+        headers = {"User-Agent": "Mozilla/5.0", "Cookie": f"ssid={current_ssid}"}
+        r = requests.get("https://pocketoption.com/", headers=headers, proxies=get_proxies(), timeout=15)
         if r.status_code == 200:
             return "ok"
-        else:
-            return f"error_{r.status_code}"
+        return f"error_{r.status_code}"
     except Exception as e:
         return f"bot_error:{e}"
 
 def get_pocket_market_price(pair):
-    # 404 ka hal - Chart ke bhi 3 darwaze
-    try:
-        ssid, _ = pocket_login()
-        asset = pair.replace("_OTC", "_otc").lower() if "_OTC" in pair else pair.lower()
-        urls = [
-            f"https://pocketoption.com/api/v2/chart/{asset}?period=60&count=20",
-            f"https://pocketoption.com/api/v1/chart/{asset}?period=60&count=20",
-            f"https://pocketoption.com/api/chart/{asset}?period=60",
-        ]
-        for url in urls:
-            try:
-                r = requests.get(url, headers=get_headers(), proxies=get_proxies(), timeout=10)
-                if r.status_code == 200:
-                    data = r.json()
-                    candles_data = data.get("data") or data.get("candles") or data
-                    if isinstance(candles_data, list) and len(candles_data) > 0:
-                        last = candles_data[-1]
-                        if isinstance(last, dict):
-                            close = last.get("close") or last.get("c") or last.get("price")
-                        elif isinstance(last, list) and len(last) >= 5:
-                            close = last[4]
-                        else:
-                            close = None
-                        if close:
-                            candles = []
-                            for c in candles_data[-20:]:
-                                if isinstance(c, dict):
-                                    candles.append({"open": c.get("open", close), "high": c.get("high", close), "low": c.get("low", close), "close": c.get("close", close)})
-                                elif isinstance(c, list) and len(c) >= 5:
-                                    candles.append({"open": c[1], "high": c[2], "low": c[3], "close": c[4]})
-                            pocket_prices[pair] = float(close)
-                            pocket_candles[pair] = candles
-                            return float(close), candles, "POCKET"
-            except:
-                continue
-    except:
-        pass
+    # 1. Pehle WebSocket se asli Pocket Price lo
+    price, candles, bal, src = get_pocket_via_websocket(pair, wait_sec=7)
+    if price:
+        pocket_prices[pair] = float(price)
+        pocket_candles[pair] = candles
+        return float(price), candles, "POCKET-WS"
+    # 2. Na mile to Yahoo se lo
     try:
         base_pair = pair.replace("_OTC", "")
         if "BTC" in base_pair or "ETH" in base_pair:
@@ -178,8 +212,7 @@ def get_pocket_market_price(pair):
         else:
             symbol = f"{base_pair}=X"
         url = f"https://query1.finance.yahoo.com/v8/finance/chart/{symbol}?interval=1m&range=1d"
-        headers = {"User-Agent": "Mozilla/5.0"}
-        r = requests.get(url, headers=headers, proxies=get_proxies(), timeout=10)
+        r = requests.get(url, headers={"User-Agent": "Mozilla/5.0"}, proxies=get_proxies(), timeout=10)
         if r.status_code == 200:
             data = r.json()
             price = data["chart"]["result"][0]["meta"]["regularMarketPrice"]
@@ -191,16 +224,13 @@ def get_pocket_market_price(pair):
                     candles.append({"open": quotes["open"][i], "high": quotes["high"][i], "low": quotes["low"][i], "close": quotes["close"][i]})
                 except:
                     pass
-            pocket_prices[pair] = float(price)
-            pocket_candles[pair] = candles
             return float(price), candles, "YAHOO"
     except:
         pass
     return None, [], "NOT_FOUND"
 
 def get_live_price(pair="EURUSD_OTC"):
-    price, candles, source = get_pocket_market_price(pair)
-    return price, candles, source
+    return get_pocket_market_price(pair)
 
 def calc_rsi(candles, period=14):
     if len(candles) < period+1:
@@ -391,13 +421,13 @@ def auto_trade_loop(app):
             pass
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("👋 Pocket OTC Bot!\n\n/connect - Connect\n/balance - Balance\n/price - Price\n/pairs - Pairs\n/g7 - G7 Signal\n/start_auto_trade - Auto Shuru\n/stop - Band")
+    await update.message.reply_text("👋 Pocket OTC Bot - WebSocket Wala!\n\n/connect - Connect\n/balance - Balance\n/price - Price\n/pairs - Pairs\n/g7 - G7 Signal\n/start_auto_trade - Auto Shuru\n/stop - Band")
 
 async def connect(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.application.bot_data["chat_id"] = update.effective_chat.id
     t, d = get_time()
     vpn_txt = "USA VPN ON ✅" if PROXY_URL else "VPN Nahi - Direct"
-    await update.message.reply_text(f"🔄 Pocket me Login kar raha hun...\nVPN: {vpn_txt}\nEmail set: {'Haan' if POCKET_EMAIL else 'Nahi'}\nSSID set: {'Haan' if POCKET_SSID else 'Nahi'}\nTime: {t} - {d}")
+    await update.message.reply_text(f"🔄 Pocket me WebSocket se Login kar raha hun...\nVPN: {vpn_txt}\nSSID set: {'Haan' if POCKET_SSID else 'Nahi'}\nTime: {t} - {d}")
     result = check_pocket()
     demo_b, real_b, msg = get_pocket_balance()
     price, _, source = get_live_price(PAIR)
@@ -467,7 +497,7 @@ async def start_auto_trade(update: Update, context: ContextTypes.DEFAULT_TYPE):
     auto_trading = True
     t, d = get_time()
     vpn_txt = "USA VPN ON ✅" if PROXY_URL else "VPN Nahi"
-    await update.message.reply_text(f"🚀 AUTO SHURU!\nVPN: {vpn_txt}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME}\nStart: {t} - {d}")
+    await update.message.reply_text(f"🚀 AUTO SHURU - WebSocket Wala!\nVPN: {vpn_txt}\nAmount: ${AMOUNT}\nTrade: M{TIMEFRAME}\nStart: {t} - {d}")
     threading.Thread(target=auto_trade_loop, args=(context.application,), daemon=True).start()
 
 async def stop(update: Update, context: ContextTypes.DEFAULT_TYPE):
