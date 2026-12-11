@@ -13,12 +13,11 @@ threading.Thread(target=keep_alive,daemon=True).start()
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, filters, ContextTypes
 TOKEN=os.getenv("TELEGRAM_TOKEN")
-# ===== NEW STRUCTURE - NAYA FORMAT - NAYI COMMANDS - STRATEGY WOHI =====
-# STRATEGY: Trend + Support Farsh + Resistance Chhat + RSI - SAME
-# OTC KE LIYE - PRICE: Yahoo + Exchange + History - 3 Jagah se
-# SIGNAL: Har 5 Mint pe LAZMI - 5,10,15,20,25,30,35,40,45,50,55,60 - Kabhi nahi rukega
-# SIGNAL TIME: 50 wali khatam hote hi 55 wali ke liye, 55 khatam hote hi 60 wali ke liye - 1 Minute pehle
-# BOT BAAT KAREGA: Tum pucho "Signal ane wala hai?" to kahega HAAN, "Market dikh rahi hai?" to kahega HAAN
+# NAYA FORMAT - NAYA STRUCTURE - NAYI COMMANDS - STRATEGY WOHI
+# STRATEGY: Trend + Support Farsh + Resistance Chhat + RSI
+# OTC: 15 OTC Pair - PRICE: Yahoo + Exchange + History - 3 Jagah se
+# SIGNAL: Jab pucho to foran + Har 5 Mint pe LAZMI - 5,10,15,20,25,30,35,40,45,50,55,60
+# TIMING: 49 pe 50 wali, 54 pe 55 wali, 59 pe 60 wali - 1 Minute pehle
 OTC_PAIRS=["EURUSD_otc","GBPUSD_otc","USDJPY_otc","AUDUSD_otc","USDCAD_otc","EURJPY_otc","NZDUSD_otc","EURGBP_otc","GBPJPY_otc","AUDJPY_otc","EURCHF_otc","USDCHF_otc","AUDCAD_otc","EURAUD_otc","GBPAUD_otc"]
 is_on=False;total_sig=0;total_win=0;total_loss=0;today_sig=0;today_date="";last_candle="";balance=1000.0;amount=10.0;payout=0.82
 MEM_FILE="new_bot.json";PAIR_MEM={};HIST=[];PRICE_HIST={}
@@ -47,9 +46,12 @@ def time_str():
     n=now_pk();return n.strftime("%I:%M:%S %p"),n.strftime("%d-%m-%Y"),n
 def next_candle_info():
     n=now_pk()
-    mins_to_next=5-(n.minute%5)
-    if mins_to_next==5: mins_to_next=0
-    nxt=n.replace(second=0,microsecond=0)+timedelta(minutes=mins_to_next)
+    minute=n.minute
+    if minute%5==0 and n.second<10:
+        nxt=n.replace(second=0,microsecond=0)
+    else:
+        mins_to_next=5-(minute%5)
+        nxt=n.replace(second=0,microsecond=0)+timedelta(minutes=mins_to_next)
     sec_left=int((nxt-n).total_seconds())
     sig_time=nxt-timedelta(minutes=1)
     return nxt,sec_left,sig_time
@@ -131,7 +133,6 @@ def analyse_pair(pair):
     sup=max(lows) if lows else min([c["l"] for c in last20]);res=min(highs) if highs else max([c["h"] for c in last20])
     ds=abs(price-sup)/price*100;dr=abs(price-res)/price*100
     vol_txt,vol_sc=vol_calc(candles)
-    # STRATEGY SAME - Trend + Support + Resistance + RSI
     if trend=="UP" and ds<0.10: sig="BUY";acc=85;why=f"Trend UP + Support Farsh {sup:.5f} ke paas - Upar jayega";one="HAAN - Support ke upar - 1 Point hi chahiye"
     elif trend=="DOWN" and dr<0.10: sig="SELL";acc=85;why=f"Trend DOWN + Resistance Chhat {res:.5f} ke paas - Neeche ayega";one="HAAN - Resistance ke neeche - 1 Point hi chahiye"
     elif trend=="UP": sig="BUY";acc=70;why="Trend UP hai";one="NAHI - Beech me hai"
@@ -192,7 +193,7 @@ def loop_inner(app):
             except: pass
             time.sleep(sec_left+310)
             best=scanned[0];p=best["pair"];sig=best["sig"];price=best["price"]
-            ep,_ ,_=get_price_otc(p)
+            ep,_,_=get_price_otc(p)
             if ep is not None:
                 win=False
                 if sig=="BUY" and ep>price: win=True
@@ -212,55 +213,71 @@ def loop_main(app):
             print(f"Restart: {e}");traceback.print_exc();time.sleep(10)
             if is_on: continue
             break
-# ===== NAYI COMMANDS =====
 async def cmd_on(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global is_on;context.application.bot_data["chat_id"]=update.effective_chat.id
     if is_on:
-        await update.message.reply_text("HAAN BHAI - Me pehle se ON hun - Chalta rahunga - Signal aata rahega - /time likh ke dekho kab aayega");return
+        await update.message.reply_text("HAAN - Me pehle se ON hun - Signal aata rahega - /time likho kab aayega");return
     is_on=True;t,d,_=time_str();nxt,sec_left,sig_time=next_candle_info()
-    await update.message.reply_text(f"HAAN BHAI - BOT ON HO GAYA - NAYA FORMAT - OTC\n\nMe chal raha hun - Market dikh rahi hai - Price mil rahi hai\n\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe aayega - {nxt.strftime('%I:%M')} wali Candle ke liye\nPhir har 5 Mint pe: 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 - Sab pe aayega\nKisi surat nahi rukega\n\nStart: {t} - {d}\nBalance: {balance:.2f}\n\nAb se sirf Signal aayega - 1 Minute pehle")
+    await update.message.reply_text(f"HAAN - BOT ON HO GAYA - NAYA FORMAT - OTC\n\nMe chal raha hun - Market dikh rahi hai - Price mil rahi hai\n\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe aayega - {nxt.strftime('%I:%M')} wali Candle ke liye\nPhir har 5 Mint pe: 5,10,15,20,25,30,35,40,45,50,55,60 - Sab pe aayega\nKisi surat nahi rukega\n\nStart: {t} - {d}\nBalance: {balance:.2f}")
     try:
         scanned=scan_all()
         if scanned:
             nxt2,sec2,_=next_candle_info();entry=nxt2;exit_dt=entry+timedelta(minutes=5)
-            await update.message.reply_text(f"FORAN SIGNAL - Abhi wali Candle ke liye - Wait nahi kiya\n\n{make_signal_text(scanned,entry,exit_dt,sec2)}")
+            await update.message.reply_text(f"FORAN SIGNAL - Abhi wali Candle ke liye\n\n{make_signal_text(scanned,entry,exit_dt,sec2)}")
     except: pass
     threading.Thread(target=loop_main,args=(context.application,),daemon=True).start()
 async def cmd_off(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global is_on;is_on=False;save();t,d,_=time_str()
-    await update.message.reply_text(f"BOT BAND - Time: {t} - {d}\nBalance: {balance:.2f}\nDubara ON karne ke liye /on likho")
+    await update.message.reply_text(f"BOT BAND - Time: {t} - {d}\nBalance: {balance:.2f}\nDubara ON ke liye /on likho")
 async def cmd_signal(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    await update.message.reply_text("Signal de raha hun - 5 sec ruko...")
     scanned=scan_all()
     if len(scanned)==0:
-        await update.message.reply_text("HAAN BHAI - Me dekh raha hun - Abhi Price nahi mili - 10 sec baad /signal dobara likho - Agla Signal to aayega hi aayega");return
+        await update.message.reply_text("Price nahi mili - 10 sec baad /signal dobara likho");return
     nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
-    await update.message.reply_text(f"HAAN BHAI - Signal aa gaya - Abhi wala\n\n{make_signal_text(scanned,entry,exit_dt,sec_left)}")
+    await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
 async def cmd_market(update: Update, context: ContextTypes.DEFAULT_TYPE):
     scanned=scan_all()
     if len(scanned)==0:
-        await update.message.reply_text("HAAN BHAI - Market dikh rahi hai - Lekin abhi Price thodi slow hai - 10 sec baad /market dobara likho - Me yahin hun");return
+        await update.message.reply_text("HAAN - Market dikh rahi hai - Lekin abhi Price slow hai - 10 sec baad /market dobara likho");return
     t,d,_=time_str();nxt,sec_left,sig_time=next_candle_info()
-    await update.message.reply_text(f"HAAN BHAI - Mujhe Market dikh rahi hai - Bilkul saaf dikh rahi hai\n\nTime: {t} - {d}\nOTC Pairs: {len(scanned)} Pair dikh rahe hain\nBest: {scanned[0]['pair']} - {scanned[0]['sig']} - {scanned[0]['acc']}%\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe - {nxt.strftime('%I:%M')} wali Candle ke liye\nMe chal raha hun - Ruka nahi hun")
+    await update.message.reply_text(f"HAAN - Mujhe Market dikh rahi hai - Bilkul saaf\n\nTime: {t} - {d}\nOTC Pairs: {len(scanned)} Pair dikh rahe hain\nBest: {scanned[0]['pair']} - {scanned[0]['sig']} - {scanned[0]['acc']}%\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe - {nxt.strftime('%I:%M')} wali Candle ke liye\nMe chal raha hun - Ruka nahi hun")
 async def cmd_time(update: Update, context: ContextTypes.DEFAULT_TYPE):
     nxt,sec_left,sig_time=next_candle_info();t,d,_=time_str()
-    await update.message.reply_text(f"HAAN BHAI - Signal ane wala hai - Paka aayega\n\nAbhi Time: {t}\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe aayega\nKis Candle ke liye: {nxt.strftime('%I:%M')} wali Candle ke liye - 5 Mint wali\nPhir uske baad: Har 5 Mint pe - 5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60 - Sab pe\n\nJaise hi 50 wali khatam hogi - 55 wali ke liye de dunga\nJaise hi 55 wali khatam hogi - 60 wali ke liye de dunga\nKisi surat nahi rukega")
+    await update.message.reply_text(f"HAAN - Signal ane wala hai - Paka aayega\n\nAbhi Time: {t}\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe aayega\nKis Candle ke liye: {nxt.strftime('%I:%M')} wali Candle ke liye - 5 Mint wali\nPhir har 5 Mint pe - 5,10,15,20,25,30,35,40,45,50,55,60 - Sab pe\n\nJaise hi 50 wali khatam hogi - 55 wali ke liye de dunga\nJaise hi 55 wali khatam hogi - 60 wali ke liye de dunga")
 async def cmd_balance(update: Update, context: ContextTypes.DEFAULT_TYPE):
     t,d,_=time_str();wr=int(total_win/total_sig*100) if total_sig>0 else 0
-    await update.message.reply_text(f"BALANCE - NAYA FORMAT\n\nBalance: {balance:.2f}\nTotal Signal: {total_sig}\nJeeta: {total_win}\nHara: {total_loss}\nWinrate: {wr}%\nAaj: {today_sig}\nTime: {t} - {d}")
+    await update.message.reply_text(f"BALANCE\n\nBalance: {balance:.2f}\nTotal Signal: {total_sig}\nJeeta: {total_win}\nHara: {total_loss}\nWinrate: {wr}%\nAaj: {today_sig}\nTime: {t} - {d}")
 async def cmd_start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("NAYA BOT - OTC - NAYA FORMAT\n\n/on - Bot ON karo - Signal aana shuru\n/off - Bot BAND karo\n/signal - Abhi ka Signal dekho\n/market - Pucho Market dikh rahi hai? - Me kahunga HAAN\n/time - Pucho Signal kab aayega? - Time bata dunga\n/balance - Balance dekho\n\nKaam: Har 5 Mint pe Signal - 5,10,15,20,25,30,35,40,45,50,55,60 - 1 Minute pehle\nStrategy: Trend + Support Farsh + Resistance Chhat + RSI - Wohi purani\nOTC: Saare OTC Pair - Priority wala upar")
+    await update.message.reply_text("NAYA BOT - OTC - NAYA FORMAT\n\n/on - Bot ON karo\n/off - Bot BAND karo\n/signal - Abhi ka Signal dekho\n/market - Market dikh rahi hai?\n/time - Signal kab aayega?\n/balance - Balance dekho\n\nYa aise bhi likh sakte ho: signal, all pair, OTC - Sab pe Signal hi aayega\n\nKaam: Har 5 Mint pe Signal - 5,10,15,20,25,30,35,40,45,50,55,60 - 1 Minute pehle\nStrategy: Trend + Support Farsh + Resistance Chhat + RSI - Wohi purani")
 async def chat_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     txt=(update.message.text or "").lower()
-    nxt,sec_left,sig_time=next_candle_info();t,d,_=time_str()
-    if "signal" in txt and ("ane" in txt or "aane" in txt or "kab" in txt or "wala" in txt or "ayega" in txt or "aayega" in txt or "?" in txt):
-        await update.message.reply_text(f"HAAN BHAI - Signal ane wala hai - Paka aayega\n\nAgla Signal: {sig_time.strftime('%I:%M:%S %p')} pe\n{nxt.strftime('%I:%M')} wali Candle ke liye\nMe ruka nahi hun - Chal raha hun\n/time likh ke bhi dekh sakte ho");return
-    if "market" in txt and ("dikh" in txt or "nazar" in txt or "?" in txt):
-        await update.message.reply_text(f"HAAN BHAI - Mujhe Market dikh rahi hai - Bilkul saaf dikh rahi hai\n\nTime: {t}\nMe ON hun - Price mil rahi hai - Signal aayega\n/market likh ke bhi dekh lo");return
-    if "on" in txt and "ho" in txt:
-        await update.message.reply_text(f"HAAN BHAI - Me ON hun - Chal raha hun - Signal aata rahega - /time likho kab aayega pata chal jayega");return
-    if "kya" in txt or "kaise" in txt or "kab" in txt:
-        await update.message.reply_text(f"HAAN BHAI - Me yahin hun - Bolo kya puchna hai?\n\nSignal ke liye /signal likho\nMarket ke liye /market likho\nTime ke liye /time likho\nON karne ke liye /on likho");return
-    await update.message.reply_text("HAAN BHAI - Me sun raha hun - Bolo kya chahiye?\n/signal - Signal dekho\n/market - Market dekho\n/time - Time dekho\n/on - ON karo")
+    # JAB BHI TUM KUCH BHI KAHO - SIGNAL HI DENA HAI - BAAT NAHI KARNI
+    # signal, all pair, otc, pair, sare, bhej, do, de - Sab pe Signal
+    if "signal" in txt or "all pair" in txt or "allpair" in txt or "otc" in txt or "pair" in txt or "sare" in txt or "saare" in txt or "bhej" in txt or "do" in txt or "de" in txt or "market" in txt or "time" in txt:
+        # Market / Time pucha to pehle HAAN keh ke phir Signal de do
+        if "market" in txt:
+            await update.message.reply_text("HAAN - Mujhe Market dikh rahi hai - Ab Signal de raha hun...")
+        elif "time" in txt:
+            nxt2,sec2,sig2=next_candle_info()
+            await update.message.reply_text(f"HAAN - Signal ane wala hai - {sig2.strftime('%I:%M:%S %p')} pe - {nxt2.strftime('%I:%M')} wali Candle ke liye - Abhi wala Signal bhi de raha hun...")
+        else:
+            await update.message.reply_text("Signal de raha hun - 5 sec ruko...")
+        scanned=scan_all()
+        if len(scanned)==0:
+            await update.message.reply_text("Price nahi mili - 10 sec baad dobara 'signal' likho")
+            return
+        nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
+        await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
+        return
+    # Kuch aur bhi likha to bhi Signal hi de do
+    await update.message.reply_text("Signal de raha hun - 5 sec ruko...")
+    scanned=scan_all()
+    if len(scanned)==0:
+        await update.message.reply_text("Price nahi mili - Dobara 'signal' likho")
+        return
+    nxt,sec_left,sig_time=next_candle_info();entry=nxt;exit_dt=entry+timedelta(minutes=5)
+    await update.message.reply_text(make_signal_text(scanned,entry,exit_dt,sec_left))
 if __name__=="__main__":
     app=ApplicationBuilder().token(TOKEN).build()
     app.add_handler(CommandHandler("start",cmd_start));app.add_handler(CommandHandler("on",cmd_on));app.add_handler(CommandHandler("off",cmd_off));app.add_handler(CommandHandler("signal",cmd_signal));app.add_handler(CommandHandler("market",cmd_market));app.add_handler(CommandHandler("time",cmd_time));app.add_handler(CommandHandler("balance",cmd_balance))
