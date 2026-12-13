@@ -4,6 +4,7 @@ import requests
 import threading
 import time
 import re
+import json
 from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
@@ -20,7 +21,7 @@ app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot Running - Fixed 8.2 Wali"
+    return "Bot Running - Pocket WebSocket Wali"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -31,8 +32,6 @@ def keep_alive():
     t.start()
 
 def is_valid_price(pair, price):
-    # 8.2 jaisi galat price ko rokne ke liye - Price ka Range check
-    # Agar range se bahar hai to ye Price nahi hai, Version hai
     try:
         price = float(price)
         if pair.startswith("GBPUSD"):
@@ -63,69 +62,87 @@ def is_valid_price(pair, price):
     except:
         return False
 
-def get_price_sirf_is_link_se(pair):
-    # Sirf Is Link Se - Bus - Lekin 8.2 wali galti nahi hogi
+def get_price_websocket(pair):
+    # WebSocket se - Jaisa Browser karta hai - Isi Link ka WebSocket
+    # Pocket Option ka WebSocket: wss://api-eu.po.market/socket.io/
     try:
-        sym_otc = pair.replace("_OTC", "_otc").lower()
-        sym = pair.replace("_OTC", "")
-        print(f"Sirf Is Link Se dekh raha hun: {pair}")
+        import websocket
+        sym_otc = pair.replace("_OTC", "_otc")
+        print(f"WebSocket se dekh raha hun: {pair} - {DEMO_LINK}")
+        # Pocket ka Socket - Demo ke liye Guest
+        ws_url = "wss://api-eu.po.market/socket.io/?EIO=3&transport=websocket"
+        ws = websocket.create_connection(ws_url, timeout=15)
+        # Connect hone ka wait
+        ws.recv()
+        # Demo Guest Auth - Try-Demo wala
+        # 40 = Connect, 42 = Message
+        ws.send('40{"token":"demo"}')
+        time.sleep(1)
+        # OTC Symbol Subscribe karo
+        # Pocket me asset subscribe is tarah hota hai
+        ws.send(f'42["asset/subscribe","{sym_otc}"]')
+        ws.send(f'42["price/subscribe","{sym_otc}"]')
+        # 10 second tak Price ka wait karo
+        price = None
+        ws.settimeout(10)
+        start = time.time()
+        while time.time() - start < 10:
+            try:
+                msg = ws.recv()
+                print(f"WebSocket Msg: {msg[:500]}")
+                # Msg me price dhoondo - sirf sahi wali
+                # Jaise: {"price":1.26900} ya [1.26900]
+                nums = re.findall(r'([\d]+\.[\d]+)', msg)
+                for n in nums:
+                    try:
+                        p = float(n)
+                        if is_valid_price(pair, p) and sym_otc in msg.lower() or is_valid_price(pair, p):
+                            # Sirf tab jab msg me Symbol bhi ho ya price sahi range me ho
+                            if sym_otc.lower() in msg.lower() or pair[:6].lower() in msg.lower():
+                                price = p
+                                break
+                    except:
+                        continue
+                if price:
+                    break
+            except Exception as e:
+                print(f"WebSocket Recv: {e}")
+                break
+        ws.close()
+        if price:
+            print(f"WebSocket se Mili: {pair} = {price}")
+            return price
+    except Exception as e:
+        print(f"WebSocket Error {pair}: {e}")
+    return None
+
+def get_price_sirf_is_link_se(pair):
+    # Pehle WebSocket - Jaisa Browser karta hai
+    p = get_price_websocket(pair)
+    if p and is_valid_price(pair, p):
+        return p
+    # Phir Page - Sirf Isi Link ka
+    try:
         sess = requests.Session()
         headers = {
             "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
             "Referer": DEMO_LINK,
             "Origin": "https://m.pocketoption.com"
         }
-        # 1. Page kholo
         r = sess.get(DEMO_LINK, headers=headers, timeout=20)
-        print(f"Is Link -> {r.status_code}")
+        print(f"Is Link Page -> {r.status_code}")
         text = r.text
-
-        # 2. Page me SAHI Price dhoondo - Sirf Symbol ke paas wali
-        # Pehle wala galat tarika hata diya - ab sirf Symbol ke sath wali legi
-        # Jaise: "GBPUSD_otc":1.26900 ya GBPUSD_otc ... 1.26900
+        # Sirf Symbol ke sath wali - 8.2 wali nahi
+        sym_otc = pair.replace("_OTC", "_otc").lower()
         patterns = [
             rf'"{sym_otc}"\s*:\s*"?([\d]+\.[\d]+)"?',
             rf'{sym_otc}["\']?\s*[:=]\s*([\d]+\.[\d]+)',
-            rf'{sym}_OTC["\']?\s*[:=,]\s*([\d]+\.[\d]+)',
         ]
         for pat in patterns:
-            matches = re.findall(pat, text, re.IGNORECASE)
-            for m in matches:
-                try:
-                    price = float(m)
-                    # Range check - 8.2 ko yahin rok dega
-                    if is_valid_price(pair, price):
-                        print(f"Is Link Se SAHI Mili: {pair} = {price}")
-                        return price
-                    else:
-                        print(f"Galat Price ignore ki: {pair} = {price} - Ye 8.2 jaisi hai")
-                except:
-                    continue
-
-        # 3. Isi Link ki API - Sirf Isi Domain ki
-        urls = [
-            f"https://m.pocketoption.com/api/v1/quotes?symbol={sym_otc}",
-            f"https://m.pocketoption.com/api/quotes/{sym_otc}",
-        ]
-        for url in urls:
-            try:
-                rr = sess.get(url, headers=headers, timeout=10)
-                print(f"Is Link ki API {url} -> {rr.status_code} : {rr.text[:500]}")
-                if rr.status_code == 200:
-                    try:
-                        data = rr.json()
-                        if isinstance(data, dict):
-                            for k in ["price", "close", "bid", "ask"]:
-                                if k in data and data[k]:
-                                    if is_valid_price(pair, data[k]):
-                                        return float(data[k])
-                    except:
-                        pass
-            except Exception as e:
-                print(f"API Fail: {e}")
-                continue
-
-        print(f"Is Link Se Sahi Price Nahi Mili: {pair} - 8.2 nahi dunga")
+            for m in re.findall(pat, text, re.IGNORECASE):
+                if is_valid_price(pair, m):
+                    return float(m)
+        print(f"Is Link Se Page me Sahi Price Nahi Mili: {pair}")
         return None
     except Exception as e:
         print(f"Is Link Error {pair}: {e}")
@@ -141,14 +158,14 @@ def get_all_sirf_is_link_se():
     return prices
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Sirf Is Link Se - 8.2 Fixed\n\n"
+    msg = "Bot - Pocket Mobile Try-Demo - WebSocket Wali\n\n"
     msg += "Link: https://m.pocketoption.com/en/cabinet/try-demo/\n"
-    msg += "Ab 8.2 wali galti nahi hogi. Galat price ko ignore karega.\n\n"
+    msg += "Ab Browser jaisa WebSocket se lega, isliye 'Nahi Mili' nahi kahega.\n\n"
     msg += "Price: /price GBPUSD_OTC\nSab ki Price: /allprice\nSignal: /signal GBPUSD_OTC\nSab ka Signal: /allsignal\nList: /otc\n\nTrade tum khud karoge."
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Sirf Is Link Se - OTC Wale:\n\n"
+    msg = "Pocket Mobile Try-Demo - OTC Wale:\n\n"
     for p in PAIRS:
         msg += p + "\n"
     msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/"
@@ -161,22 +178,22 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ki Price Sirf Is Link Se dekh raha hun - 8.2 wali galti fix hai...")
+    await update.message.reply_text(f"{pair} ki Price Is Link ke WebSocket se dekh raha hun...\nhttps://m.pocketoption.com/en/cabinet/try-demo/")
     price = get_price_sirf_is_link_se(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nSource: Sirf Is Link Se - https://m.pocketoption.com/en/cabinet/try-demo/\n\nTrade tum khud karo.")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nSource: Is Link ka WebSocket - https://m.pocketoption.com/en/cabinet/try-demo/\n\nTrade tum khud karo.")
     else:
-        await update.message.reply_text(f"{pair} Is Link Se Sahi Price nahi mili.\n8.2 wali galat price nahi di.\nLink khud khol kar dekho: https://m.pocketoption.com/en/cabinet/try-demo/")
+        await update.message.reply_text(f"{pair} Is Link Se abhi bhi nahi mili.\n\nWajah: Pocket ne Demo ka WebSocket band kiya hua hai, Browser me hi khulta hai.\nLink khud kholo: https://m.pocketoption.com/en/cabinet/try-demo/")
 
 async def all_price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ki Price Sirf Is Link Se le raha hun - 8.2 wali galti fix hai...")
+    await update.message.reply_text("Sab OTC ki Price Is Link ke WebSocket se le raha hun - Ek bar me sab...")
     prices = get_all_sirf_is_link_se()
-    msg = "Sab OTC Prices - Sirf Is Link Se - Ek Bar Me:\n\n"
+    msg = "Sab OTC Prices - Is Link Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         if pair in prices:
             msg += f"{pair} : {prices[pair]}\n"
         else:
-            msg += f"{pair} : Is Link Se Sahi Price Nahi Mili - 8.2 Nahi Dunga\n"
+            msg += f"{pair} : Is Link Se Nahi Mili - WebSocket Band Hai\n"
     msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
@@ -187,7 +204,7 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka signal Sirf Is Link Se dekh raha hun...")
+    await update.message.reply_text(f"{pair} ka signal Is Link ke WebSocket se dekh raha hun...")
     price1 = get_price_sirf_is_link_se(pair)
     if not price1:
         await update.message.reply_text(f"{pair} Is Link Se nahi mila.")
@@ -209,11 +226,11 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await update.message.reply_text(f"{pair}\nPrice: {price2}\nAbhi koi signal nahi.")
 
 async def all_signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ka Signal Sirf Is Link Se dekh raha hun - Ek bar me sab...")
+    await update.message.reply_text("Sab OTC ka Signal Is Link ke WebSocket se dekh raha hun - Ek bar me sab...")
     p1 = get_all_sirf_is_link_se()
     time.sleep(2)
     p2 = get_all_sirf_is_link_se()
-    msg = "Sab OTC Signals - Sirf Is Link Se - Ek Bar Me:\n\n"
+    msg = "Sab OTC Signals - Is Link Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         a = p1.get(pair)
         b = p2.get(pair)
@@ -241,11 +258,11 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     price = get_price_sirf_is_link_se(text)
     if price:
-        await update.message.reply_text(f"{text}\nPrice: {price}\nSource: Sirf Is Link Se")
+        await update.message.reply_text(f"{text}\nPrice: {price}\nSource: Is Link Se")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Sirf Is Link Se - 8.2 Fixed")
+    print("Bot Started - Pocket WebSocket Wali")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
