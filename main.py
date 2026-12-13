@@ -165,4 +165,6 @@ if __name__ == '__main__':
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
     application.add_handler(CommandHandler("price", price_cmd))
-    application.add_handler(Command
+    application.add_handler(CommandHandler("signal", signal_cmd))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
+    application.run_polling(drop_pending_updates=True)
