@@ -11,8 +11,8 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
-# صحیح BASE_URL - api.otcharts.com نہیں، otcharts.com ہے
-BASE_URL = "https://otcharts.com"
+# بس یہی ایک لنک ہے، اسی سے پرائس لینی ہے
+OTCHARTS_LINK = "https://otcharts.com/v1/candles"
 
 app = Flask(__name__)
 
@@ -28,39 +28,32 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-def get_candles(broker, pair, timeframe="5m", limit=100):
+def get_data(pair, tf=300, limit=100):
+    # Pair کو OTCharts والے فارمیٹ میں کرو - EURUSD_OTC -> EURUSD_otc
+    symbol = pair.upper().replace("_OTC", "_otc")
+    headers = {"Authorization": f"Bearer {OT_API_KEY}"}
+    # بس اسی لنک سے دیکھو، Broker کا کوئی چکر نہیں
+    # venue=otc ہی رکھا ہے، Quotex / Pocket دونوں اسی میں آ جاتے ہیں
+    params = {"venue": "otc", "symbol": symbol, "tf": tf, "limit": limit}
     try:
-        # Quotex کے لیے venue=quotex, Pocket Option کے لیے venue=otc
-        venue = "quotex" if broker == "quotex" else "otc"
-        # Symbol ایسا ہونا چاہیے: EURUSD_otc
-        symbol = pair.lower()  # EURUSD_OTC -> eurusd_otc
-        # timeframe: 5m -> 300 seconds
-        tf_map = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
-        tf = tf_map.get(timeframe, 300)
-        url = f"{BASE_URL}/v1/candles"
-        headers = {"Authorization": f"Bearer {OT_API_KEY}"}
-        params = {"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}
-        r = requests.get(url, headers=headers, params=params, timeout=15)
-        print("OTCharts Candles:", r.text[:500])
+        r = requests.get(OTCHARTS_LINK, headers=headers, params=params, timeout=15)
+        print(f"OTCharts se liya: {OTCHARTS_LINK}?venue=otc&symbol={symbol}&tf={tf} -> {r.status_code}")
+        print(f"Response: {r.text[:500]}")
         data = r.json()
-        # data list بھی ہو سکتی ہے، dict بھی
         if isinstance(data, list):
             return data
         return data.get("candles", data.get("data", []))
     except Exception as e:
-        print("Candles Error:", e)
+        print("Error:", e)
         return []
 
-def get_live_price(broker, pair):
-    try:
-        candles = get_candles(broker, pair, "1m", 2)
-        if candles and len(candles) > 0:
-            last = candles[-1]
-            price = last.get("close") or last.get("price") or last.get("c")
-            return {"price": price, "close": price}
-        return {"error": "no candles"}
-    except Exception as e:
-        return {"error": str(e)}
+def get_price(pair):
+    candles = get_data(pair, 60, 2)
+    if candles:
+        last = candles[-1]
+        price = last.get("close") or last.get("c") or last.get("price")
+        return price
+    return None
 
 def check_signal(candles):
     closes = []
@@ -102,47 +95,37 @@ async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(msg, parse_mode="Markdown")
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "📋 **OTC Pairs - Quotex:**\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nUSDCAD_OTC\nEURGBP_OTC\nGBPJPY_OTC\n\nاستعمال:\n`/price EURUSD_OTC`\n`/signal EURUSD_OTC`"
+    msg = "📋 **OTC Pairs:**\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nUSDCAD_OTC\nEURGBP_OTC\nGBPJPY_OTC\n\nاستعمال:\n`/price EURUSD_OTC`\n`/signal EURUSD_OTC`"
     await update.message.reply_text(msg, parse_mode="Markdown")
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         parts = update.message.text.split()
-        broker = "quotex"
         pair = "EURUSD_OTC"
         if len(parts) >= 2 and "_OTC" in parts[1].upper():
             pair = parts[1].upper()
-        elif len(parts) >= 3:
-            broker = parts[1].lower()
-            pair = parts[2].upper()
         await update.message.reply_text(f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
-        data = get_live_price(broker, pair)
-        price = data.get("price") or data.get("close")
+        price = get_price(pair)
         if price:
-            msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n🕐 **Source:** OTCharts Live"
+            msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🕐 **Source:** OTCharts Live"
             await update.message.reply_text(msg, parse_mode="Markdown")
         else:
-            await update.message.reply_text(f"❌ {pair} نہیں ملا۔ API جواب: {str(data)[:200]}")
+            await update.message.reply_text(f"❌ {pair} نہیں ملا۔")
     except Exception as e:
         await update.message.reply_text(f"Error: {e}")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         parts = update.message.text.split()
-        broker = "quotex"
         pair = "EURUSD_OTC"
         if len(parts) >= 2 and "_OTC" in parts[1].upper():
             pair = parts[1].upper()
-        elif len(parts) >= 3:
-            broker = parts[1].lower()
-            pair = parts[2].upper()
-        await update.message.reply_text(f"🔍 {broker} - {pair} کا 5 منٹ والا سگنل چیک ہو رہا ہے...")
-        candles = get_candles(broker, pair, "5m", 100)
+        await update.message.reply_text(f"🔍 {pair} کا 5 منٹ والا سگنل چیک ہو رہا ہے...")
+        candles = get_data(pair, 300, 100)
         sig, rsi = check_signal(candles)
-        pdata = get_live_price(broker, pair)
-        price = pdata.get("price") or pdata.get("close") or "N/A"
+        price = get_price(pair)
         if sig:
-            msg = f"📊 **{pair}**\n\n💰 **Price:** `{price}`\n⏰ **Time:** 5 Minute\n📈 **Signal:** **{sig}**\n📊 **RSI:** {rsi:.1f}\n🏦 **Broker:** {broker}"
+            msg = f"📊 **{pair}**\n\n💰 **Price:** `{price}`\n⏰ **Time:** 5 Minute\n📈 **Signal:** **{sig}**\n📊 **RSI:** {rsi:.1f}"
             await update.message.reply_text(msg, parse_mode="Markdown")
         else:
             msg = f"⏳ **{pair}**\n\n💰 Price: `{price}`\n📊 RSI: {rsi:.1f}\n❌ ابھی کوئی سگنل نہیں ہے۔"
@@ -155,10 +138,9 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = update.message.text.strip().upper()
         if not pair.endswith("_OTC"):
             return
-        data = get_live_price("quotex", pair)
-        price = data.get("price") or data.get("close")
+        price = get_price(pair)
         if price:
-            await update.message.reply_text(f"📊 **{pair}**\n💰 Live Price: `{price}`\n🏦 Broker: Quotex OTC\n\nسگنل کے لیے لکھو: `/signal {pair}`", parse_mode="Markdown")
+            await update.message.reply_text(f"📊 **{pair}**\n💰 Live Price: `{price}`\n\nسگنل کے لیے لکھو: `/signal {pair}`", parse_mode="Markdown")
     except:
         pass
 
