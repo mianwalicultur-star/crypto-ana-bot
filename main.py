@@ -33,7 +33,7 @@ def get_live_price(broker, pair):
         headers = {"Authorization": f"Bearer {OT_API_KEY}"}
         params = {"broker": broker, "symbol": pair}
         r = requests.get(url, headers=headers, params=params, timeout=15)
-        print("OTCharts Price Response:", r.text[:500])
+        print("OTCharts Response:", r.text[:500])
         return r.json()
     except Exception as e:
         print("Price Error:", e)
@@ -101,9 +101,7 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pair = parts[2].upper()
         await update.message.reply_text(f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
         data = get_live_price(broker, pair)
-        price = data.get("price") or data.get("close") or data.get("last") or data.get("data", {}).get("price") if isinstance(data.get("data"), dict) else None
-        if not price and isinstance(data, dict):
-            price = data.get("price") or data.get("close") or data.get("last")
+        price = data.get("price") or data.get("close") or data.get("last")
         payout = data.get("payout", "N/A")
         if price:
             msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n💵 **Payout:** {payout}%\n🕐 **Source:** OTCharts Live"
