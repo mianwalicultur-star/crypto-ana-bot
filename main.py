@@ -1,25 +1,15 @@
-
 import os
 import logging
+import requests
 import threading
 from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-# OTCharts کی اپنی لائبریری - pip install otcharts
-try:
-    from otcharts import Client
-    otc_client = Client()
-except Exception as e:
-    otc_client = None
-    print(f"otcharts Client Error: {e}")
-
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
-
-# Free میں صرف یہ 5 Pairs کھلتے ہیں - اسی لنک کے چارٹ والے
-FREE_PAIRS = ["EURUSD_otc", "GBPUSD_otc", "USDJPY_otc", "AUDUSD_otc", "BTCUSD_otc"]
+OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
 app = Flask(__name__)
 
@@ -36,29 +26,44 @@ def keep_alive():
     t.start()
 
 def get_data(pair, tf=300, limit=100):
-    # EURUSD_OTC -> EURUSD_otc - OTCharts والا صحیح نام
-    symbol = pair.upper().replace("_OTC", "_otc").replace("-OTC", "_otc")
+    symbol = pair.upper().replace("_OTC", "_otc")
     if "_otc" not in symbol.lower():
         symbol = symbol + "_otc"
-    print(f"Chart se le raha hun: {symbol} tf={tf}")
-    try:
-        # پہلے Quotex والی بک، پھر Pocket Option والی بک
-        for venue in ["quotex", "otc"]:
+    # User-Agent لازمی ہے - ورنہ Cloudflare 403 دے دیتا ہے
+    headers = {
+        "Authorization": f"Bearer {OT_API_KEY}",
+        "User-Agent": "Mozilla/5.0"
+    }
+    print(f"Chart se le raha hun: symbol={symbol} tf={tf} key={OT_API_KEY[:12] if OT_API_KEY else 'NONE'}")
+    for venue in ["quotex", "otc"]:
+        try:
+            url = "https://otcharts.com/v1/candles"
+            params = {"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}
+            r = requests.get(url, headers=headers, params=params, timeout=20)
+            print(f"Venue {venue} -> {r.status_code} : {r.text[:600]}")
             try:
-                bars = list(otc_client.candles(venue, symbol, tf=tf, limit=limit))
-                print(f"Venue {venue} Symbol {symbol} -> Candles {len(bars)}")
-                if bars:
-                    candles = []
-                    for b in bars:
-                        candles.append({"close": b.close, "open": b.open, "high": b.high, "low": b.low, "time": b.time})
-                    return candles
-            except Exception as e:
-                print(f"Venue {venue} Error: {e}")
+                data = r.json()
+            except:
+                print(f"Venue {venue} JSON nahi hai")
                 continue
-        return []
-    except Exception as e:
-        print(f"get_data Error: {e}")
-        return []
+            candles = []
+            if isinstance(data, list):
+                candles = data
+            elif isinstance(data, dict):
+                if "error" in data:
+                    print(f"Venue {venue} Error: {data}")
+                    continue
+                candles = data.get("candles", data.get("data", []))
+            if candles:
+                print(f"MIL GAYA! Venue {venue} Candles {len(candles)}")
+                out = []
+                for c in candles:
+                    out.append({"close": c.get("close") or c.get("c"), "open": c.get("open"), "high": c.get("high"), "low": c.get("low")})
+                return out
+        except Exception as e:
+            print(f"Venue {venue} Exception: {e}")
+            continue
+    return []
 
 def get_price(pair):
     candles = get_data(pair, 60, 2)
@@ -92,14 +97,10 @@ def check_signal(candles):
     return None, rsi
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "OTC Signal Bot tayar hai! Isi link ke chart se price lega.\n\n"
-    msg += "Price: /price EURUSD_OTC\nSignal: /signal EURUSD_OTC\nList: /otc\n\n"
-    msg += "Free me sirf ye 5 chalenge:\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nBTCUSD_OTC"
-    await update.message.reply_text(msg)
+    await update.message.reply_text("OTC Signal Bot tayar hai!\n\nPrice: /price EURUSD_OTC\nSignal: /signal EURUSD_OTC\nList: /otc")
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Free Chart Pairs (Isi Link Wale):\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nBTCUSD_OTC\n\nIstamal:\n/price EURUSD_OTC\n/signal EURUSD_OTC"
-    await update.message.reply_text(msg)
+    await update.message.reply_text("Free Chart Pairs:\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nBTCUSD_OTC\n\n/price EURUSD_OTC")
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
@@ -108,12 +109,12 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka live price isi link ke chart se le raha hun...")
+    await update.message.reply_text(f"{pair} ka live price le raha hun...")
     price = get_price(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nLive Price: {price}\nSource: OTCharts Chart")
+        await update.message.reply_text(f"{pair}\nLive Price: {price}")
     else:
-        await update.message.reply_text(f"{pair} nahi mila. Free me sirf 5 pairs hain. /otc likho.")
+        await update.message.reply_text(f"{pair} nahi mila. Logs check karo.")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
@@ -122,14 +123,14 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka 5 minute wala signal isi link ke chart se check ho raha hai...")
+    await update.message.reply_text(f"{pair} ka signal check ho raha hai...")
     candles = get_data(pair, 300, 100)
     sig, rsi = check_signal(candles)
     price = get_price(pair)
     if sig:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nTime: 5 Minute\nSignal: {sig}\nRSI: {rsi:.1f}")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nSignal: {sig}\nRSI: {rsi:.1f}")
     else:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nRSI: {rsi:.1f}\nAbhi koi signal nahi hai.")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nRSI: {rsi:.1f}\nAbhi koi signal nahi.")
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip().upper()
@@ -140,12 +141,11 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
     price = get_price(text)
     if price:
-        await update.message.reply_text(f"{text}\nLive Price: {price}\nSignal ke liye: /signal {text}")
+        await update.message.reply_text(f"{text}\nLive Price: {price}")
 
 if __name__ == '__main__':
     keep_alive()
     print("Bot Started...")
-    print(f"otcharts Client: {'OK' if otc_client else 'FAIL'}")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
