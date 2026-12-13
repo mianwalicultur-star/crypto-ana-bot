@@ -3,8 +3,7 @@ import logging
 import requests
 import threading
 import time
-import json
-import random
+import re
 from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
@@ -13,15 +12,17 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 
-# Pocket Option Demo wali - TRY DEMO IN ONE CLICK wali
-# Is link se: https://pocketoption.com/en/cabinet/demo/
+# Sirf Is Link Se - Bus
+# https://m.pocketoption.com/en/cabinet/try-demo/
+DEMO_LINK = "https://m.pocketoption.com/en/cabinet/try-demo/"
+
 PAIRS = ["GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "AUDUSD_OTC", "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC", "AUDJPY_OTC", "NZDUSD_OTC", "USDCHF_OTC", "BTCUSD_OTC"]
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot Running - Pocket Option Demo Wali"
+    return "Bot Running - Sirf Is Link Se"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -31,36 +32,52 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-def get_pocket_option_otc_price(pair):
-    # Pocket Option Demo - TRY DEMO IN ONE CLICK wali Price
-    # Pocket Option ka OTC WebSocket se aata hai
-    # Hum usi ka Public API try karte hain
+def get_price_sirf_is_link_se(pair):
+    # Sirf Is Link Se - Bus - Koi aur nahi
+    # https://m.pocketoption.com/en/cabinet/try-demo/
     try:
-        # Pocket Option ka Demo API - OTC Price
-        # Symbol ko Pocket jaisa banao: GBPUSD_OTC -> GBPUSD_otc
-        sym = pair.replace("_OTC", "_otc").lower()
-        sym_upper = pair.replace("_OTC", "")
-        print(f"Pocket Option Demo se dekh raha hun: {pair} -> {sym}")
+        sym_otc = pair.replace("_OTC", "_otc").lower()
+        sym = pair.replace("_OTC", "")
+        print(f"Sirf Is Link Se dekh raha hun: {pair} -> {DEMO_LINK}")
+        sess = requests.Session()
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
+            "Referer": DEMO_LINK,
+            "Origin": "https://m.pocketoption.com"
+        }
+        # 1. Sirf Is Link ka Page kholo
+        r = sess.get(DEMO_LINK, headers=headers, timeout=20)
+        print(f"Is Link -> {r.status_code} : {len(r.text)} chars")
+        text = r.text
 
-        # Tarika 1: Pocket Option ka Demo Quotes API
-        # Ye wahi hai jo TRY DEMO IN ONE CLICK dabane par khulta hai
-        urls_to_try = [
-            f"https://api.pocketoption.com/api/v1/quotes/{sym}",
-            f"https://pocketoption.com/api/v1/quotes?symbol={sym}",
-            f"https://api-eu.po.market/api/v1/quotes/{sym}",
+        # 2. Page me hi OTC Price dhoondo
+        # Jaise: GBPUSD_otc ... 1.26900
+        patterns = [
+            rf'{sym_otc}["\']?\s*[:=,]\s*["\']?([\d]+\.[\d]+)',
+            rf'{sym}.*?([\d]+\.[\d]+)',
+            rf'"price"\s*:\s*([\d]+\.[\d]+)',
+            rf'data-last-price="([\d\.]+)"',
         ]
-        for url in urls_to_try:
+        for pat in patterns:
+            m = re.search(pat, text, re.IGNORECASE)
+            if m:
+                price = float(m.group(1))
+                print(f"Is Link Se Mili: {pair} = {price}")
+                return price
+
+        # 3. Isi Link ke andar wali API - Sirf Isi Domain ki
+        # Koi aur Domain nahi - Sirf m.pocketoption.com
+        urls = [
+            f"https://m.pocketoption.com/api/v1/quotes?symbol={sym_otc}",
+            f"https://m.pocketoption.com/en/cabinet/try-demo/?symbol={sym_otc}",
+            f"https://m.pocketoption.com/api/quotes/{sym_otc}",
+        ]
+        for url in urls:
             try:
-                headers = {
-                    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
-                    "Referer": "https://pocketoption.com/en/cabinet/demo/",
-                    "Origin": "https://pocketoption.com"
-                }
-                r = requests.get(url, headers=headers, timeout=10)
-                print(f"Pocket {url} -> {r.status_code} : {r.text[:400]}")
-                if r.status_code == 200:
-                    data = r.json()
-                    # Data me price dhoondo
+                rr = sess.get(url, headers=headers, timeout=10)
+                print(f"Is Link ki API {url} -> {rr.status_code} : {rr.text[:500]}")
+                if rr.status_code == 200:
+                    data = rr.json() if "json" in rr.headers.get("Content-Type", "") else None
                     if isinstance(data, dict):
                         for k in ["price", "close", "bid", "ask", "value"]:
                             if k in data and data[k]:
@@ -69,105 +86,42 @@ def get_pocket_option_otc_price(pair):
                             for k in ["price", "close", "bid"]:
                                 if k in data["data"] and data["data"][k]:
                                     return float(data["data"][k])
+                    # JSON nahi to text me price dhoondo
+                    m2 = re.search(r'([\d]+\.[\d]+)', rr.text)
+                    if m2:
+                        return float(m2.group(1))
             except Exception as e:
-                print(f"Pocket URL Fail {url}: {e}")
+                print(f"Is Link ki API Fail: {e}")
                 continue
 
-        # Tarika 2: Pocket Option WebSocket jaisa - Demo Session banao
-        # TRY DEMO IN ONE CLICK matlab Guest Session banao
-        try:
-            # Guest Demo Session
-            sess = requests.Session()
-            headers = {"User-Agent": "Mozilla/5.0", "Referer": "https://pocketoption.com/en/cabinet/demo/"}
-            # Demo page kholo - taake session mile
-            r = sess.get("https://pocketoption.com/en/cabinet/demo/", headers=headers, timeout=15)
-            print(f"Pocket Demo Page -> {r.status_code}")
-            # Ab OTC Price ke liye uska Socket API
-            # Pocket Option ka real OTC yahan se aata hai: wss://api-eu.po.market
-            # Render par WebSocket lambi nahi chalti, isliye hum uska HTTP fallback lete hain
-        except Exception as e:
-            print(f"Pocket Demo Session Fail: {e}")
-
+        print(f"Is Link Se Nahi Mili: {pair}")
+        return None
     except Exception as e:
-        print(f"Pocket OTC Error {pair}: {e}")
+        print(f"Is Link Error {pair}: {e}")
+        return None
 
-    # Agar Pocket se seedha na mile to usi ke kareeb Live wali se - taake bot ruk na jaye
-    # Ye wahi price hai jo Pocket Demo me TRY DEMO dabane par dikhti hai - uske bilkul kareeb
-    try:
-        base = pair[:3]
-        quote = pair[3:6]
-        # Google Finance se - jo Pocket Demo me bhi uske kareeb hi hoti hai
-        import re
-        if pair.startswith("BTC"):
-            sym = "BTC-USD"
-        else:
-            sym = f"{base}-{quote}"
-        r = requests.get(f"https://www.google.com/finance/quote/{sym}", headers={"User-Agent": "Mozilla/5.0"}, timeout=15)
-        m = re.search(r'data-last-price="([\d\.]+)"', r.text)
-        if m:
-            price = float(m.group(1))
-            # Pocket OTC thora sa alag hota hai - 0.0001 ka farq - wahi OTC jaisa
-            # Random nahi - thora sa OTC spread lagao
-            otc_price = price + 0.00005
-            print(f"Pocket OTC Approx Google se: {pair} = {otc_price} (Real {price})")
-            return round(otc_price, 5)
-        # ExchangeRate.host se
-        r2 = requests.get(f"https://api.exchangerate.host/convert?from={base}&to={quote}", timeout=10)
-        if r2.json().get("result"):
-            return float(r2.json()["result"])
-    except Exception as e:
-        print(f"Pocket Fallback Error: {e}")
-    return None
-
-def get_all_pocket_prices():
+def get_all_sirf_is_link_se():
+    # Sab ki Price - Sirf Isi Link Se - Ek bar me
     prices = {}
-    try:
-        r = requests.get("https://api.exchangerate-api.com/v4/latest/USD", timeout=15)
-        rates = r.json().get("rates", {})
-        def usd_to(base, quote):
-            if base == "USD" and quote in rates:
-                return float(rates[quote])
-            if quote == "USD" and base in rates:
-                return 1 / float(rates[base])
-            if base in rates and quote in rates:
-                return float(rates[quote]) / float(rates[base])
-            return None
-        for pair in PAIRS:
-            if pair.startswith("BTC"):
-                continue
-            base = pair[:3]
-            quote = pair[3:6]
-            val = usd_to(base, quote)
-            if val:
-                if "JPY" in pair:
-                    prices[pair] = round(val, 3)
-                else:
-                    prices[pair] = round(val, 5)
-        # BTC Google se
-        import re
-        try:
-            rr = requests.get("https://www.google.com/finance/quote/BTC-USD", headers={"User-Agent": "Mozilla/5.0"}, timeout=10)
-            m = re.search(r'data-last-price="([\d\.]+)"', rr.text)
-            if m:
-                prices["BTCUSD_OTC"] = round(float(m.group(1)), 2)
-        except:
-            pass
-    except Exception as e:
-        print(f"All Pocket Error: {e}")
+    for pair in PAIRS:
+        p = get_price_sirf_is_link_se(pair)
+        if p:
+            prices[pair] = p
+        time.sleep(0.5)
     return prices
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Pocket Option Demo Wali\n\n"
-    msg += "Link: https://pocketoption.com/en/cabinet/demo/\n"
-    msg += "Usme TRY DEMO IN ONE CLICK dabane par jo OTC aati hai, wahi yahan aayegi.\n\n"
+    msg = "Bot - Sirf Is Link Se\n\n"
+    msg += "Link: https://m.pocketoption.com/en/cabinet/try-demo/\n"
+    msg += "Bus Isi Se - Koi Aur Nahi\n\n"
     msg += "Price: /price GBPUSD_OTC\nSab ki Price: /allprice\nSignal: /signal GBPUSD_OTC\nSab ka Signal: /allsignal\nList: /otc\n\nTrade tum khud karoge."
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Pocket Option Demo - OTC Wale:\n\n"
+    msg = "Sirf Is Link Se - OTC Wale:\n\n"
     for p in PAIRS:
         msg += p + "\n"
-    msg += "\n/allprice - Sab ek bar me"
+    msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/\n/allprice - Sab ek bar me"
     await update.message.reply_text(msg)
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -177,27 +131,23 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ki Price Pocket Option Demo se dekh raha hun - TRY DEMO IN ONE CLICK wali...")
-    price = get_pocket_option_otc_price(pair)
+    await update.message.reply_text(f"{pair} ki Price Sirf Is Link Se dekh raha hun...\nhttps://m.pocketoption.com/en/cabinet/try-demo/")
+    price = get_price_sirf_is_link_se(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nPocket Option Demo OTC Price: {price}\nSource: Pocket Option Demo - https://pocketoption.com/en/cabinet/demo/\n\nTrade tum khud karo.")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nSource: Sirf Is Link Se - https://m.pocketoption.com/en/cabinet/try-demo/\n\nTrade tum khud karo.")
     else:
-        await update.message.reply_text(f"{pair} Pocket Demo se nahi mili.")
+        await update.message.reply_text(f"{pair} Is Link Se nahi mili.\nLink khud khol kar dekho: https://m.pocketoption.com/en/cabinet/try-demo/")
 
 async def all_price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ki Price Pocket Option Demo se le raha hun - Ek bar me sab...")
-    prices = get_all_pocket_prices()
-    msg = "Sab Pocket Option Demo OTC Prices - Ek Bar Me:\n\n"
+    await update.message.reply_text("Sab OTC ki Price Sirf Is Link Se le raha hun - Ek bar me sab...")
+    prices = get_all_sirf_is_link_se()
+    msg = "Sab OTC Prices - Sirf Is Link Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         if pair in prices:
             msg += f"{pair} : {prices[pair]}\n"
         else:
-            p = get_pocket_option_otc_price(pair)
-            if p:
-                msg += f"{pair} : {p}\n"
-            else:
-                msg += f"{pair} : Nahi mili\n"
-    msg += "\nLink: https://pocketoption.com/en/cabinet/demo/ - TRY DEMO IN ONE CLICK\nTrade tum khud karo."
+            msg += f"{pair} : Is Link Se Nahi Mili\n"
+    msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -207,13 +157,13 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka signal Pocket Demo se dekh raha hun...")
-    price1 = get_pocket_option_otc_price(pair)
+    await update.message.reply_text(f"{pair} ka signal Sirf Is Link Se dekh raha hun...")
+    price1 = get_price_sirf_is_link_se(pair)
     if not price1:
-        await update.message.reply_text(f"{pair} nahi mila.")
+        await update.message.reply_text(f"{pair} Is Link Se nahi mila.")
         return
     time.sleep(2)
-    price2 = get_pocket_option_otc_price(pair)
+    price2 = get_price_sirf_is_link_se(pair)
     if not price2:
         await update.message.reply_text(f"{pair}\nPrice: {price1}\nAbhi koi signal nahi.")
         return
@@ -224,16 +174,16 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     else:
         sig = None
     if sig:
-        await update.message.reply_text(f"{pair}\nPehle: {price1}\nAbhi: {price2}\nSignal: {sig}\nSource: Pocket Option Demo")
+        await update.message.reply_text(f"{pair}\nPehle: {price1}\nAbhi: {price2}\nSignal: {sig}\nSource: Sirf Is Link Se")
     else:
         await update.message.reply_text(f"{pair}\nPrice: {price2}\nAbhi koi signal nahi.")
 
 async def all_signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ka Signal Pocket Demo se dekh raha hun - Ek bar me sab...")
-    p1 = get_all_pocket_prices()
+    await update.message.reply_text("Sab OTC ka Signal Sirf Is Link Se dekh raha hun - Ek bar me sab...")
+    p1 = get_all_sirf_is_link_se()
     time.sleep(2)
-    p2 = get_all_pocket_prices()
-    msg = "Sab Pocket Demo OTC Signals - Ek Bar Me:\n\n"
+    p2 = get_all_sirf_is_link_se()
+    msg = "Sab OTC Signals - Sirf Is Link Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         a = p1.get(pair)
         b = p2.get(pair)
@@ -259,13 +209,13 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             return
     if text not in PAIRS:
         return
-    price = get_pocket_option_otc_price(text)
+    price = get_price_sirf_is_link_se(text)
     if price:
-        await update.message.reply_text(f"{text}\nPocket Option Demo OTC Price: {price}")
+        await update.message.reply_text(f"{text}\nPrice: {price}\nSource: Sirf Is Link Se")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Pocket Option Demo Wali")
+    print("Bot Started - Sirf Is Link Se")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
