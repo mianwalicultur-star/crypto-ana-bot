@@ -11,14 +11,15 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
-# 👇 یہاں اپنے Free والے 5 لکھ دو - جو چارٹ میں نظر آ رہے ہیں 👇
+# 👇 یہاں اپنے Free والے 5 لکھ دو - جو آپ کے چارٹ میں نظر آتے ہیں 👇
+# مثال: FREE_5 = ["GBPUSD_OTC", "AUDUSD_OTC", "USDJPY_OTC", "EURGBP_OTC", "BTCUSD_OTC"]
 FREE_5 = ["GBPUSD_OTC", "AUDUSD_OTC", "USDJPY_OTC", "EURGBP_OTC", "BTCUSD_OTC"]
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot is Running!"
+    return "Bot is Running - Sirf Dekhne Wala, Trade Nahi Karega"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -28,6 +29,7 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
+# Sirf Chart dekhna - Price lena
 def get_data(pair, tf=300, limit=100):
     symbol = pair.upper().replace("_OTC", "_otc")
     if "_otc" not in symbol.lower():
@@ -36,7 +38,7 @@ def get_data(pair, tf=300, limit=100):
     for venue in ["quotex", "otc"]:
         try:
             r = requests.get("https://otcharts.com/v1/candles", headers=headers, params={"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}, timeout=20)
-            print(f"Venue {venue} -> {r.status_code} : {r.text[:500]}")
+            print(f"Chart dekh raha hun: {venue} {symbol} -> {r.status_code}")
             try:
                 data = r.json()
             except:
@@ -58,12 +60,14 @@ def get_data(pair, tf=300, limit=100):
             continue
     return []
 
+# Sirf Price dekhna
 def get_price(pair):
     candles = get_data(pair, 60, 2)
     if candles:
         return candles[-1].get("close")
     return None
 
+# Sirf Signal dekhna - Trade nahi karna
 def check_signal(candles):
     closes = [float(c.get("close")) for c in candles if c.get("close")]
     if len(closes) < 20:
@@ -84,20 +88,21 @@ def check_signal(candles):
         rs = avg_gain / avg_loss
         rsi = 100 - (100 / (1 + rs))
     if rsi < 30 and closes[-1] > closes[-2]:
-        return "BUY", rsi
+        return "BUY - Dekh lo, Trade tum khud karo", rsi
     if rsi > 70 and closes[-1] < closes[-2]:
-        return "SELL", rsi
+        return "SELL - Dekh lo, Trade tum khud karo", rsi
     return None, rsi
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "OTC Signal Bot - Sirf Aapke Free Wale 5\n\n"
+    msg = "Sirf Dekhne Wala Bot - Trade Nahi Karega\n\n"
+    msg += "Chart dekh kar Price batayega, Trade tum khud karoge.\n\n"
     msg += "Price: /price " + FREE_5[0] + "\nSignal: /signal " + FREE_5[0] + "\nList: /otc\n\nFree 5:\n"
     for p in FREE_5:
         msg += p + "\n"
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Free 5 Pairs:\n\n"
+    msg = "Sirf Dekhne Wale - Free 5:\n\n"
     for p in FREE_5:
         msg += p + "\n"
     msg += "\n/price " + FREE_5[0]
@@ -111,12 +116,12 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if "_OTC" not in pair:
             pair = pair + "_OTC"
     if pair not in FREE_5:
-        await update.message.reply_text(f"{pair} Free me nahi hai.\nSirf ye 5 hain:\n" + "\n".join(FREE_5))
+        await update.message.reply_text("Ye Free me nahi hai.\nSirf ye 5:\n" + "\n".join(FREE_5))
         return
-    await update.message.reply_text(f"{pair} ka live price le raha hun...")
+    await update.message.reply_text(f"{pair} ka chart dekh raha hun, price la raha hun...")
     price = get_price(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nLive Price: {price}")
+        await update.message.reply_text(f"{pair}\nLive Price: {price}\n\nTrade tum khud karo, main sirf bata raha hun.")
     else:
         await update.message.reply_text(f"{pair} nahi mila.")
 
@@ -128,14 +133,14 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         if "_OTC" not in pair:
             pair = pair + "_OTC"
     if pair not in FREE_5:
-        await update.message.reply_text("Ye Free me nahi hai. Sirf ye 5 chalenge:\n" + "\n".join(FREE_5))
+        await update.message.reply_text("Ye Free me nahi hai. Sirf:\n" + "\n".join(FREE_5))
         return
-    await update.message.reply_text(f"{pair} ka signal check ho raha hai...")
+    await update.message.reply_text(f"{pair} ka chart dekh raha hun, signal check ho raha hai...")
     candles = get_data(pair, 300, 100)
     sig, rsi = check_signal(candles)
     price = get_price(pair)
     if sig:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nSignal: {sig}\nRSI: {rsi:.1f}")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nSignal: {sig}\nRSI: {rsi:.1f}\n\nTrade tum khud karo.")
     else:
         await update.message.reply_text(f"{pair}\nPrice: {price}\nRSI: {rsi:.1f}\nAbhi koi signal nahi.")
 
@@ -150,11 +155,11 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return
     price = get_price(text)
     if price:
-        await update.message.reply_text(f"{text}\nLive Price: {price}")
+        await update.message.reply_text(f"{text}\nLive Price: {price}\nTrade tum khud karo.")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Sirf Free Wale 5")
+    print("Bot Started - Sirf Dekhne Wala")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
