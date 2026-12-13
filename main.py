@@ -4,7 +4,6 @@ import requests
 import threading
 import time
 import re
-import json
 from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
@@ -13,15 +12,14 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 
-DEMO_LINK = "https://m.pocketoption.com/en/cabinet/try-demo/"
-
+# Google Finance se OTC - Google wali ko hi OTC manenge
 PAIRS = ["GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "AUDUSD_OTC", "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC", "AUDJPY_OTC", "NZDUSD_OTC", "USDCHF_OTC", "BTCUSD_OTC"]
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot Running - Pocket WebSocket Wali"
+    return "Bot Running - Google Finance se OTC"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -62,189 +60,123 @@ def is_valid_price(pair, price):
     except:
         return False
 
-def get_price_websocket(pair):
-    # WebSocket se - Jaisa Browser karta hai - Isi Link ka WebSocket
-    # Pocket Option ka WebSocket: wss://api-eu.po.market/socket.io/
+def get_otc_from_google(pair):
+    # Google Finance se OTC - https://www.google.com/finance/quote/AUD-USD
     try:
-        import websocket
-        sym_otc = pair.replace("_OTC", "_otc")
-        print(f"WebSocket se dekh raha hun: {pair} - {DEMO_LINK}")
-        # Pocket ka Socket - Demo ke liye Guest
-        ws_url = "wss://api-eu.po.market/socket.io/?EIO=3&transport=websocket"
-        ws = websocket.create_connection(ws_url, timeout=15)
-        # Connect hone ka wait
-        ws.recv()
-        # Demo Guest Auth - Try-Demo wala
-        # 40 = Connect, 42 = Message
-        ws.send('40{"token":"demo"}')
-        time.sleep(1)
-        # OTC Symbol Subscribe karo
-        # Pocket me asset subscribe is tarah hota hai
-        ws.send(f'42["asset/subscribe","{sym_otc}"]')
-        ws.send(f'42["price/subscribe","{sym_otc}"]')
-        # 10 second tak Price ka wait karo
-        price = None
-        ws.settimeout(10)
-        start = time.time()
-        while time.time() - start < 10:
-            try:
-                msg = ws.recv()
-                print(f"WebSocket Msg: {msg[:500]}")
-                # Msg me price dhoondo - sirf sahi wali
-                # Jaise: {"price":1.26900} ya [1.26900]
-                nums = re.findall(r'([\d]+\.[\d]+)', msg)
-                for n in nums:
-                    try:
-                        p = float(n)
-                        if is_valid_price(pair, p) and sym_otc in msg.lower() or is_valid_price(pair, p):
-                            # Sirf tab jab msg me Symbol bhi ho ya price sahi range me ho
-                            if sym_otc.lower() in msg.lower() or pair[:6].lower() in msg.lower():
-                                price = p
-                                break
-                    except:
-                        continue
-                if price:
-                    break
-            except Exception as e:
-                print(f"WebSocket Recv: {e}")
-                break
-        ws.close()
-        if price:
-            print(f"WebSocket se Mili: {pair} = {price}")
-            return price
-    except Exception as e:
-        print(f"WebSocket Error {pair}: {e}")
-    return None
-
-def get_price_sirf_is_link_se(pair):
-    # Pehle WebSocket - Jaisa Browser karta hai
-    p = get_price_websocket(pair)
-    if p and is_valid_price(pair, p):
-        return p
-    # Phir Page - Sirf Isi Link ka
-    try:
-        sess = requests.Session()
-        headers = {
-            "User-Agent": "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Mobile Safari/537.36",
-            "Referer": DEMO_LINK,
-            "Origin": "https://m.pocketoption.com"
-        }
-        r = sess.get(DEMO_LINK, headers=headers, timeout=20)
-        print(f"Is Link Page -> {r.status_code}")
-        text = r.text
-        # Sirf Symbol ke sath wali - 8.2 wali nahi
-        sym_otc = pair.replace("_OTC", "_otc").lower()
-        patterns = [
-            rf'"{sym_otc}"\s*:\s*"?([\d]+\.[\d]+)"?',
-            rf'{sym_otc}["\']?\s*[:=]\s*([\d]+\.[\d]+)',
-        ]
-        for pat in patterns:
-            for m in re.findall(pat, text, re.IGNORECASE):
-                if is_valid_price(pair, m):
-                    return float(m)
-        print(f"Is Link Se Page me Sahi Price Nahi Mili: {pair}")
+        base = pair[:3]
+        quote = pair[3:6]
+        if pair.startswith("BTC"):
+            sym = "BTC-USD"
+            link = "https://www.google.com/finance/quote/BTC-USD"
+        else:
+            sym = f"{base}-{quote}"
+            link = f"https://www.google.com/finance/quote/{sym}"
+        print(f"Google Finance se OTC dekh raha hun: {pair} -> {link}")
+        headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+        r = requests.get(link, headers=headers, timeout=15)
+        print(f"Google {pair} -> {r.status_code}")
+        # Google me price is tarah hoti hai: data-last-price="0.65420"
+        m = re.search(r'data-last-price="([\d\.]+)"', r.text)
+        if m:
+            price = float(m.group(1))
+            if is_valid_price(pair, price):
+                print(f"Google se OTC Mili: {pair} = {price}")
+                return price
+            else:
+                print(f"Google se galat price ignore: {price}")
+        # Doosra tarika
+        m2 = re.search(r'"price":\s*([\d\.]+)', r.text)
+        if m2:
+            price = float(m2.group(1))
+            if is_valid_price(pair, price):
+                return price
         return None
     except Exception as e:
-        print(f"Is Link Error {pair}: {e}")
+        print(f"Google OTC Error {pair}: {e}")
         return None
 
-def get_all_sirf_is_link_se():
+def get_all_google_otc():
     prices = {}
     for pair in PAIRS:
-        p = get_price_sirf_is_link_se(pair)
+        p = get_otc_from_google(pair)
         if p:
             prices[pair] = p
-        time.sleep(0.5)
+        time.sleep(0.3)
     return prices
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Pocket Mobile Try-Demo - WebSocket Wali\n\n"
-    msg += "Link: https://m.pocketoption.com/en/cabinet/try-demo/\n"
-    msg += "Ab Browser jaisa WebSocket se lega, isliye 'Nahi Mili' nahi kahega.\n\n"
-    msg += "Price: /price GBPUSD_OTC\nSab ki Price: /allprice\nSignal: /signal GBPUSD_OTC\nSab ka Signal: /allsignal\nList: /otc\n\nTrade tum khud karoge."
+    msg = "Bot - Google Finance se OTC\n\n"
+    msg += "Google Finance wali ko hi OTC man kar dega.\nLink: https://www.google.com/finance/quote/AUD-USD\n\n"
+    msg += "Price: /price AUDUSD_OTC\nSab ki Price: /allprice\nSignal: /signal AUDUSD_OTC\nSab ka Signal: /allsignal\nList: /otc\n\nTrade tum khud karoge."
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Pocket Mobile Try-Demo - OTC Wale:\n\n"
+    msg = "Google Finance se OTC Wale:\n\n"
     for p in PAIRS:
         msg += p + "\n"
-    msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/"
+    msg += "\n/allprice - Sab ek bar me"
     await update.message.reply_text(msg)
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
-    pair = "GBPUSD_OTC"
+    pair = "AUDUSD_OTC"
     if len(parts) >= 2:
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ki Price Is Link ke WebSocket se dekh raha hun...\nhttps://m.pocketoption.com/en/cabinet/try-demo/")
-    price = get_price_sirf_is_link_se(pair)
+    await update.message.reply_text(f"{pair} ki OTC Price Google Finance se dekh raha hun...")
+    price = get_otc_from_google(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nSource: Is Link ka WebSocket - https://m.pocketoption.com/en/cabinet/try-demo/\n\nTrade tum khud karo.")
+        await update.message.reply_text(f"{pair}\nOTC Price: {price}\nSource: Google Finance se OTC - https://www.google.com/finance/quote/AUD-USD\n\nTrade tum khud karo.")
     else:
-        await update.message.reply_text(f"{pair} Is Link Se abhi bhi nahi mili.\n\nWajah: Pocket ne Demo ka WebSocket band kiya hua hai, Browser me hi khulta hai.\nLink khud kholo: https://m.pocketoption.com/en/cabinet/try-demo/")
+        await update.message.reply_text(f"{pair} Google Finance se nahi mili.")
 
 async def all_price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ki Price Is Link ke WebSocket se le raha hun - Ek bar me sab...")
-    prices = get_all_sirf_is_link_se()
-    msg = "Sab OTC Prices - Is Link Se - Ek Bar Me:\n\n"
+    await update.message.reply_text("Sab OTC ki Price Google Finance se le raha hun - Ek bar me sab...")
+    prices = get_all_google_otc()
+    msg = "Sab OTC Prices - Google Finance Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         if pair in prices:
             msg += f"{pair} : {prices[pair]}\n"
         else:
-            msg += f"{pair} : Is Link Se Nahi Mili - WebSocket Band Hai\n"
-    msg += "\nLink: https://m.pocketoption.com/en/cabinet/try-demo/\nTrade tum khud karo."
+            msg += f"{pair} : Nahi mili\n"
+    msg += "\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
-    pair = "GBPUSD_OTC"
+    pair = "AUDUSD_OTC"
     if len(parts) >= 2:
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka signal Is Link ke WebSocket se dekh raha hun...")
-    price1 = get_price_sirf_is_link_se(pair)
-    if not price1:
-        await update.message.reply_text(f"{pair} Is Link Se nahi mila.")
+    await update.message.reply_text(f"{pair} ka signal Google Finance se OTC dekh raha hun...")
+    p1 = get_otc_from_google(pair)
+    if not p1:
+        await update.message.reply_text(f"{pair} nahi mila.")
         return
     time.sleep(2)
-    price2 = get_price_sirf_is_link_se(pair)
-    if not price2:
-        await update.message.reply_text(f"{pair}\nPrice: {price1}\nAbhi koi signal nahi.")
+    p2 = get_otc_from_google(pair)
+    if not p2:
+        await update.message.reply_text(f"{pair}\nPrice: {p1}\nAbhi koi signal nahi.")
         return
-    if price2 > price1:
-        sig = "BUY - Upar ja raha hai, Trade tum khud karo"
-    elif price2 < price1:
-        sig = "SELL - Neeche ja raha hai, Trade tum khud karo"
-    else:
-        sig = None
-    if sig:
-        await update.message.reply_text(f"{pair}\nPehle: {price1}\nAbhi: {price2}\nSignal: {sig}")
-    else:
-        await update.message.reply_text(f"{pair}\nPrice: {price2}\nAbhi koi signal nahi.")
+    sig = "BUY - Upar" if p2 > p1 else "SELL - Neeche" if p2 < p1 else "WAIT"
+    await update.message.reply_text(f"{pair}\nPehle: {p1}\nAbhi: {p2}\nSignal: {sig}\nSource: Google Finance se OTC")
 
 async def all_signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ka Signal Is Link ke WebSocket se dekh raha hun - Ek bar me sab...")
-    p1 = get_all_sirf_is_link_se()
+    await update.message.reply_text("Sab OTC ka Signal Google Finance se dekh raha hun - Ek bar me sab...")
+    p1 = get_all_google_otc()
     time.sleep(2)
-    p2 = get_all_sirf_is_link_se()
-    msg = "Sab OTC Signals - Is Link Se - Ek Bar Me:\n\n"
+    p2 = get_all_google_otc()
+    msg = "Sab OTC Signals - Google Finance Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         a = p1.get(pair)
         b = p2.get(pair)
         if a and b:
-            if b > a:
-                sig = "BUY - Upar"
-            elif b < a:
-                sig = "SELL - Neeche"
-            else:
-                sig = "WAIT"
+            sig = "BUY - Upar" if b > a else "SELL - Neeche" if b < a else "WAIT"
             msg += f"{pair} : {b} - {sig}\n"
         else:
             msg += f"{pair} : Nahi mili\n"
-    msg += "\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -254,15 +186,13 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             text = text + "_OTC"
         else:
             return
-    if text not in PAIRS:
-        return
-    price = get_price_sirf_is_link_se(text)
+    price = get_otc_from_google(text)
     if price:
-        await update.message.reply_text(f"{text}\nPrice: {price}\nSource: Is Link Se")
+        await update.message.reply_text(f"{text}\nOTC Price: {price}\nSource: Google Finance se OTC")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Pocket WebSocket Wali")
+    print("Bot Started - Google Finance se OTC")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
