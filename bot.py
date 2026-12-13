@@ -1,132 +1,62 @@
-import os
-import json
-from urllib.parse import urlparse
-import requests
-import telebot
-import websocket
+# پرانے کوڈ میں نیچے والا حصہ ایڈ کر دو
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
-POCKET_SSID = os.getenv("POCKET_SSID", "").strip()
-PROXY_URL = os.getenv("PROXY_URL", "").strip()
-
-bot = telebot.TeleBot(TELEGRAM_TOKEN)
-
-proxies = None
-if PROXY_URL:
-    proxies = {"http": PROXY_URL, "https": PROXY_URL}
-
-headers = {
-    "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36",
-    "Origin": "https://pocketoption.com",
-}
-
-def get_ws_proxy_kwargs(proxy_url):
-    if not proxy_url or not proxy_url.startswith("http"):
-        return {}
-    parsed = urlparse(proxy_url)
-    kwargs = {
-        "http_proxy_host": parsed.hostname,
-        "http_proxy_port": parsed.port,
-        "proxy_type": "http",
+def get_live_price(broker, pair):
+    # broker = quotex, pocketoption
+    # pair = EURUSD_OTC
+    url = f"{BASE_URL}/price"
+    headers = {"Authorization": f"Bearer {OT_API_KEY}"}
+    params = {
+        "broker": broker,
+        "symbol": pair
     }
-    if parsed.username and parsed.password:
-        kwargs["http_proxy_auth"] = (parsed.username, parsed.password)
-    return kwargs
-
-def test_pocket_ws(ssid_str, is_demo=True):
-    ws_url = (
-        "wss://demo-api-eu.po.market/socket.io/?EIO=4&transport=websocket"
-        if is_demo
-        else "wss://api-eu.po.market/socket.io/?EIO=4&transport=websocket"
-    )
-    ws_headers = [
-        f"Origin: {headers['Origin']}",
-        f"User-Agent: {headers['User-Agent']}",
-    ]
-    proxy_kwargs = get_ws_proxy_kwargs(PROXY_URL)
-
-    ws = websocket.create_connection(
-        ws_url,
-        header=ws_headers,
-        timeout=15,
-        **proxy_kwargs,
-    )
-    try:
-        # 1. Socket.IO handshake
-        ws.recv()          # e.g. 0{"sid":...}
-        ws.send("40")
-        ws.recv()          # e.g. 40{"sid":...}
-
-        # 2. Auth payload bhejna
-        if ssid_str.startswith('42["auth"'):
-            auth_msg = ssid_str
-        else:
-            auth_msg = f'42["auth",{{"session":"{ssid_str}","isDemo":{1 if is_demo else 0},"uid":0,"platform":2}}]'
-
-        ws.send(auth_msg)
-
-        # 3. Jawab check karna
-        for _ in range(5):
-            msg = ws.recv()
-            if "successauth" in msg or "successupdateBalance" in msg or "balance" in msg.lower():
-                return True, msg[:250]
-            if "error" in msg.lower() or "unauthorized" in msg.lower():
-                return False, msg[:250]
-
-        return False, "Auth ka jawab nahi aaya (SSID check karein)"
-    finally:
-        ws.close()
-
-@bot.message_handler(commands=["connect"])
-def check_all(message):
-    report = "🔍 **Pocket Option Check...**\n\n"
-
-    # 1. SSID Check
-    if not POCKET_SSID:
-        report += "❌ SSID: Render mein `POCKET_SSID` set nahi hai.\n"
-    elif len(POCKET_SSID) < 20:
-        report += f"❌ SSID: Bohat chota/galat lag raha hai (Length: {len(POCKET_SSID)}).\n"
-    else:
-        report += f"✅ SSID: Mil gaya (Length: {len(POCKET_SSID)}).\n"
-
-    # 2. Proxy Check
-    if not PROXY_URL:
-        report += "ℹ️ PROXY: Set nahi hai (Direct connection chalega).\n"
-    elif "curl" in PROXY_URL or not PROXY_URL.startswith("http"):
-        report += "❌ PROXY: Format galat hai (`http://user:pass@ip:port` hona chahiye).\n"
-    else:
-        try:
-            r = requests.get("https://ipv4.webshare.io/", proxies=proxies, timeout=10)
-            report += f"✅ PROXY IP: {r.text.strip()}\n"
-        except Exception as e:
-            report += f"❌ PROXY Error: {str(e)[:100]}\n"
-
-    # 3. Pocket Option WebSocket Check
-    if POCKET_SSID:
-        report += "\n📡 Pocket Option WebSocket se connect ho raha hai...\n"
-        try:
-            is_demo = '"isDemo":1' in POCKET_SSID or '"isDemo": 1' in POCKET_SSID
-            ok, info = test_pocket_ws(POCKET_SSID, is_demo=is_demo)
-            if ok:
-                report += f"✅ **Connect ho gaya!**\nResponse: `{info}`\n"
-            else:
-                report += f"❌ **Login fail hua:** `{info}`\n"
-        except Exception as e:
-            report += f"❌ Connection Error: `{str(e)[:200]}`\n"
-
-    bot.reply_to(message, report, parse_mode="Markdown")
+    r = requests.get(url, headers=headers, params=params, timeout=15)
+    data = r.json()
+    return data
 
 @bot.message_handler(commands=["price"])
-def price(message):
+def price_cmd(message):
+    # طریقہ: /price quotex EURUSD_OTC
+    # یا: /price pocketoption GBPUSD_OTC
     try:
-        y = requests.get(
-            "https://query1.finance.yahoo.com/v8/finance/chart/EURUSD=X",
-            headers={"User-Agent": headers["User-Agent"]},
-            timeout=10,
-        )
-        p = y.json()["chart"]["result"][0]["meta"]["regularMarketPrice"]
-        bot.reply_to(message, f"EUR/USD Price: {p} (Source: Yahoo Finance)")
+        parts = message.text.split()
+        broker = parts[1].lower() if len(parts) > 1 else "quotex"
+        pair = parts[2].upper() if len(parts) > 2 else "EURUSD_OTC"
+
+        bot.reply_to(message, f"🔍 {pair} کا لائیو پرائس لے رہا ہوں... {broker} سے")
+
+        data = get_live_price(broker, pair)
+        
+        # OTCharts سے جو ڈیٹا آئے گا
+        price = data.get("price") or data.get("close") or data.get("last")
+        payout = data.get("payout", "N/A")
+        change = data.get("change", "")
+
+        if price:
+            msg = f"📊 **{pair}**\n\n"
+            msg += f"💰 **Live Price:** `{price}`\n"
+            msg += f"🏦 **Broker:** {broker}\n"
+            msg += f"💵 **Payout:** {payout}%\n"
+            msg += f"📈 **OTC Market:** Live\n"
+            msg += f"🕐 **Source:** OTCharts"
+            bot.reply_to(message, msg, parse_mode="Markdown")
+        else:
+            bot.reply_to(message, f"❌ {pair} نہیں ملا۔ صحیح نام لکھو جیسے EURUSD_OTC")
+
     except Exception as e:
         bot.reply_to(message, f"Error: {e}")
 
-bot.polling(none_stop=True)
+# یہ بھی لگا دو تاکہ بغیر کمانڈ کے بھی کام کرے
+@bot.message_handler(func=lambda m: m.text and m.text.upper().endswith("_OTC"))
+def auto_price(message):
+    # اگر آپ صرف EURUSD_OTC لکھو گے تو بھی پرائس آ جائے گا
+    try:
+        pair = message.text.strip().upper()
+        broker = "quotex"  # ڈیفالٹ quotex ہے
+        data = get_live_price(broker, pair)
+        price = data.get("price") or data.get("close")
+        if price:
+            bot.reply_to(message, f"📊 **{pair}**\n💰 Live Price: `{price}`\n🏦 Broker: Quotex OTC")
+        else:
+            bot.reply_to(message, "❌ پیئر نہیں ملا")
+    except:
+        pass
