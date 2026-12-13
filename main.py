@@ -16,7 +16,7 @@ PAIRS = ["AUDUSD_OTC", "GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "USDCAD_OTC", "
 app = Flask(__name__)
 @app.route('/')
 def home():
-    return "Bot Running - Bilkul Aasan"
+    return "Bot Running - Wahi Msg + Sab Pair"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -111,72 +111,71 @@ def get_signal(candles):
     else:
         return "WAIT", 50
 
-def get_top1_aasan():
-    # Abhi ka Time - Pakistan Time
+def get_all_aasan():
+    # Wahi Time - New Minute Start
     now = datetime.now(timezone.utc) + timedelta(hours=5)
     next_min = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
     entry_time = next_min.strftime("%I:%M:%S %p")
-    entry_short = next_min.strftime("%I:%M %p")
-    # Kitne second baad Entry hai?
     wait_sec = int((next_min - now).total_seconds())
-    all_res = []
+    expiry = (next_min + timedelta(minutes=3)).strftime("%I:%M:%S %p")
+
+    # Pehle wala wahi Msg - Bas Sab Pair ka
+    msg = f"SIGNAL - Sab Pair - Bilkul Aasan\n\n"
+    msg += f"Abhi Time hai: {now.strftime('%I:%M:%S %p')}\n"
+    msg += f"Entry Time: {entry_time} - {wait_sec} Second baad lo\n"
+    msg += f"Expiry: {expiry} - 3 Minute baad khatam\n\n"
+    msg += f"----------------\n\n"
+
     for pair in PAIRS:
         candles = get_candles(pair, 60)
         if len(candles) < 10:
             continue
-        # M3 ke liye 3-3 ki Candle
         m3 = []
         for i in range(0, len(candles)-2, 3):
             g = candles[i:i+3]
             m3.append({"open": g[0]["open"], "high": max(c["high"] for c in g), "low": min(c["low"] for c in g), "close": g[-1]["close"]})
         sig, acc = get_signal(m3)
         price = candles[-1]["close"]
-        if "WAIT" not in sig:
-            expiry = (next_min + timedelta(minutes=3)).strftime("%I:%M:%S %p")
-            all_res.append({"pair": pair, "price": price, "sig": sig, "acc": acc, "expiry": expiry})
+        if "WAIT" in sig:
+            continue
+        emoji = "🟢" if "BUY" in sig else "🔴"
+        button = "GREEN - UPAR wala Button" if "BUY" in sig else "RED - NEECHE wala Button"
+        # Wahi Msg - Har Pair ke liye
+        msg += f"Pair: {pair}\n"
+        msg += f"{emoji} {sig} - {acc}% Accuracy\n\n"
+        msg += f"STEP 1 - Kab Lo?\n"
+        msg += f"Entry Time: {entry_time} - {wait_sec} Second baad lo\n\n"
+        msg += f"STEP 2 - Kya Dabao?\n"
+        msg += f"{button} dabao\n"
+        msg += f"Price: {price:.5f} par\n\n"
+        msg += f"STEP 3 - Kab Khatam Hoga?\n"
+        msg += f"Expiry: {expiry}\n"
+        msg += f"3 Minute baad khatam\n\n"
+        msg += f"----------------\n\n"
         time.sleep(0.2)
-    all_res = sorted(all_res, key=lambda x: x["acc"], reverse=True)[:1]
-    if not all_res:
-        return f"Abhi koi Signal nahi\nThora wait karo\nPhir /signal likhna"
-    r = all_res[0]
-    # Bilkul Aasan - Step by Step
-    emoji = "🟢" if "BUY" in r["sig"] else "🔴"
-    button = "GREEN - UPAR wala Button" if "BUY" in r["sig"] else "RED - NEECHE wala Button"
-    msg = f"1 SIGNAL - Bilkul Aasan\n\n"
-    msg += f"Pair: {r['pair']}\n"
-    msg += f"{emoji} {r['sig']} - {r['acc']}% Accuracy\n\n"
-    msg += f"STEP 1 - Kab Lo?\n"
-    msg += f"Abhi Time hai: {now.strftime('%I:%M:%S %p')}\n"
-    msg += f"Entry Time: {entry_time}\n"
-    msg += f"{wait_sec} Second baad lo - New Minute Start par\n\n"
-    msg += f"STEP 2 - Kya Dabao?\n"
-    msg += f"{button} dabao\n"
-    msg += f"Price: {r['price']:.5f} par\n\n"
-    msg += f"STEP 3 - Kab Khatam Hoga?\n"
-    msg += f"Expiry: {r['expiry']}\n"
-    msg += f"3 Minute baad khatam - Jeet / Haar pata chalegi\n\n"
-    msg += f"Abhi mat lo - {entry_time} par lo"
+
+    msg += "Abhi mat lo - Entry Time par lo"
     return msg
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Bilkul Aasan - 1 Signal\n\n/signal likho to Sirf 1 sab se acha Signal aayega\nKab lo, Kya dabao, Kab khatam - Sab likha hoga\n\nTrade tum khud karoge."
+    msg = "Bot - Wahi Msg + Sab Pair\n\n/signal likho to Sab Pair ka aayega\nWahi Aasan wala Msg - STEP 1,2,3\n\nTrade tum khud karoge."
     await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("1 Aasan Signal dekh raha hun...")
-    msg = get_top1_aasan()
+    await update.message.reply_text("Sab Pair ka Signal dekh raha hun - Wahi Aasan wala Msg...")
+    msg = get_all_aasan()
     await update.message.reply_text(msg)
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     text = update.message.text.strip().upper()
     if text in ["SIGNAL", "SIGNALS", "ALLSIGNAL"] or text.endswith("_OTC"):
-        msg = get_top1_aasan()
+        msg = get_all_aasan()
         await update.message.reply_text(msg)
         return
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Bilkul Aasan")
+    print("Bot Started - Wahi Msg + Sab Pair")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("signal", signal_cmd))
