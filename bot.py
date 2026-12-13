@@ -2,7 +2,8 @@ import os
 import requests
 import telebot
 
-TELEGRAM_TOKEN = os.getenv("TELEGRAM_TOKEN")
+# آپ کے Render میں ٹوکن کا نام API_BOT ہے
+TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
 bot = telebot.TeleBot(TELEGRAM_TOKEN)
