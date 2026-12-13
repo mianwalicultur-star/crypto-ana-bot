@@ -3,7 +3,6 @@ import logging
 import requests
 import threading
 import time
-import re
 from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
@@ -12,15 +11,15 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 
-# Google Finance wali hi Price - Lekin Block hone wale raste se nahi
-# ExchangeRate.host se - Ye Google wali hi Price deta hai
+# Sirf BiQuote se - OTC wali - https://biquote.io/api/AUDUSD
+# Aur kisi se nahi
 PAIRS = ["GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "AUDUSD_OTC", "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC", "AUDJPY_OTC", "NZDUSD_OTC", "USDCHF_OTC", "BTCUSD_OTC"]
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot Running - Google Wali Price - Block Nahi"
+    return "Bot Running - Sirf BiQuote OTC"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -40,7 +39,7 @@ def is_valid_price(pair, price):
         if pair.startswith("USDJPY"):
             return 100 < price < 200
         if pair.startswith("AUDUSD"):
-            return 0.5 < price < 0.9
+            return 0.4 < price < 0.9
         if pair.startswith("USDCAD"):
             return 1.2 < price < 1.6
         if pair.startswith("EURGBP"):
@@ -52,7 +51,7 @@ def is_valid_price(pair, price):
         if pair.startswith("AUDJPY"):
             return 80 < price < 120
         if pair.startswith("NZDUSD"):
-            return 0.5 < price < 0.8
+            return 0.4 < price < 0.8
         if pair.startswith("USDCHF"):
             return 0.7 < price < 1.1
         if pair.startswith("BTCUSD"):
@@ -61,121 +60,64 @@ def is_valid_price(pair, price):
     except:
         return False
 
-def get_otc_google_wali(pair):
-    # Google Finance wali hi Price - Lekin 3 raste se - Jo Block na ho
-    base = pair[:3]
-    quote = pair[3:6]
-    print(f"Google wali OTC dekh raha hun: {pair}")
-
-    # 1. Pehle Google ko Proxy se - Taake Block na ho
+def get_price_sirf_biquote(pair):
+    # Sirf BiQuote se - https://biquote.io/api/AUDUSD
+    # Aur kisi se nahi - Google bhi nahi, Pocket bhi nahi, Yahoo bhi nahi
     try:
-        if pair.startswith("BTC"):
-            sym = "BTC-USD"
-        else:
-            sym = f"{base}-{quote}"
-        # AllOrigins Proxy - Google ko Proxy se kholo
-        proxy_url = f"https://api.allorigins.win/raw?url=https://www.google.com/finance/quote/{sym}"
-        r = requests.get(proxy_url, timeout=20)
-        print(f"Google Proxy {pair} -> {r.status_code}")
-        m = re.search(r'data-last-price="([\d\.]+)"', r.text)
-        if m:
-            price = float(m.group(1))
-            if is_valid_price(pair, price):
-                print(f"Google Proxy se Mili: {pair} = {price}")
-                return price
-    except Exception as e:
-        print(f"Google Proxy Error: {e}")
-
-    # 2. Phir ExchangeRate.host - Google wali hi Price - Block nahi hota
-    try:
-        r = requests.get(f"https://api.exchangerate.host/convert?from={base}&to={quote}", timeout=15)
-        print(f"ExchangeRate.host {pair} -> {r.status_code} : {r.text[:300]}")
-        data = r.json()
-        if "result" in data and data["result"]:
-            price = float(data["result"])
-            if is_valid_price(pair, price):
-                print(f"ExchangeRate.host se Mili - Google wali hi: {pair} = {price}")
-                return price
-    except Exception as e:
-        print(f"ExchangeRate.host Error: {e}")
-
-    # 3. Phir ExchangeRate-API - Google wali hi
-    try:
-        r = requests.get("https://api.exchangerate-api.com/v4/latest/USD", timeout=15)
-        rates = r.json().get("rates", {})
-        if base == "USD" and quote in rates:
-            price = float(rates[quote])
-        elif quote == "USD" and base in rates:
-            price = float(1 / rates[base])
-        elif base in rates and quote in rates:
-            price = float(rates[quote]) / float(rates[base])
-        else:
-            price = None
-        if price and is_valid_price(pair, price):
-            print(f"ExchangeRate-API se Mili: {pair} = {price}")
-            return price
-    except Exception as e:
-        print(f"ExchangeRate-API Error: {e}")
-
-    # 4. BTC ke liye Coinbase - Block nahi hota
-    try:
-        if pair.startswith("BTC"):
-            r = requests.get("https://api.coinbase.com/v2/exchange-rates?currency=BTC", timeout=10)
-            rates = r.json()["data"]["rates"]
-            if "USD" in rates:
-                return float(rates["USD"])
-    except:
-        pass
-
-    print(f"Google wali bhi nahi mili: {pair}")
-    return None
-
-def get_all_google_wali():
-    prices = {}
-    # Ek hi bar me sab - ExchangeRate-API se bulk - Block nahi hoga
-    try:
-        r = requests.get("https://api.exchangerate-api.com/v4/latest/USD", timeout=15)
-        rates = r.json().get("rates", {})
-        def usd_to(base, quote):
-            if base == "USD" and quote in rates:
-                return float(rates[quote])
-            if quote == "USD" and base in rates:
-                return 1 / float(rates[base])
-            if base in rates and quote in rates:
-                return float(rates[quote]) / float(rates[base])
+        sym = pair.replace("_OTC", "")
+        url = f"https://biquote.io/api/{sym}"
+        print(f"Sirf BiQuote se dekh raha hun: {pair} -> {url}")
+        r = requests.get(url, timeout=15)
+        print(f"BiQuote {pair} -> {r.status_code} : {r.text[:500]}")
+        if r.status_code != 200:
             return None
-        for pair in PAIRS:
-            if pair.startswith("BTC"):
-                continue
-            base = pair[:3]
-            quote = pair[3:6]
-            val = usd_to(base, quote)
-            if val and is_valid_price(pair, val):
-                if "JPY" in pair:
-                    prices[pair] = round(val, 3)
-                else:
-                    prices[pair] = round(val, 5)
-        # BTC Coinbase se
-        try:
-            rr = requests.get("https://api.coinbase.com/v2/exchange-rates?currency=BTC", timeout=10)
-            prices["BTCUSD_OTC"] = round(float(rr.json()["data"]["rates"]["USD"]), 2)
-        except:
-            pass
+        data = r.json()
+        price = None
+        # BiQuote kabhi price, kabhi bid deta hai
+        for k in ["price", "bid", "close", "last", "ask"]:
+            if k in data and data[k]:
+                try:
+                    price = float(data[k])
+                    break
+                except:
+                    continue
+        if not price and "data" in data and isinstance(data["data"], dict):
+            d = data["data"]
+            for k in ["price", "bid", "close", "last"]:
+                if k in d and d[k]:
+                    price = float(d[k])
+                    break
+        if price and is_valid_price(pair, price):
+            print(f"BiQuote se OTC Mili: {pair} = {price}")
+            return price
+        else:
+            print(f"BiQuote se galat / nahi mili: {pair} = {price}")
+            return None
     except Exception as e:
-        print(f"All Error: {e}")
+        print(f"BiQuote Error {pair}: {e}")
+        return None
+
+def get_all_biquote():
+    prices = {}
+    for pair in PAIRS:
+        p = get_price_sirf_biquote(pair)
+        if p:
+            prices[pair] = p
+        time.sleep(0.3)
     return prices
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Google Wali Price - Block Nahi Hoga\n\n"
-    msg += "Google Finance khud Block karta hai, isliye Google wali hi Price dusre raste se lunga.\nGoogle Link: https://www.google.com/finance/quote/AUD-USD\n\n"
+    msg = "Bot - Sirf BiQuote se OTC\n\n"
+    msg += "Link: https://biquote.io/api/AUDUSD\n"
+    msg += "Sirf Yahi Se - Aur Kisi Se Nahi\n\n"
     msg += "Price: /price AUDUSD_OTC\nSab ki Price: /allprice\nSignal: /signal AUDUSD_OTC\nSab ka Signal: /allsignal\nList: /otc\n\nTrade tum khud karoge."
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Google Wali - OTC Wale:\n\n"
+    msg = "Sirf BiQuote se OTC Wale:\n\n"
     for p in PAIRS:
         msg += p + "\n"
-    msg += "\n/allprice - Sab ek bar me"
+    msg += "\nLink: https://biquote.io/api/AUDUSD\n/allprice - Sab ek bar me"
     await update.message.reply_text(msg)
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -185,27 +127,23 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ki OTC Price Google wali dekh raha hun - Block wale raste se nahi...")
-    price = get_otc_google_wali(pair)
+    await update.message.reply_text(f"{pair} ki OTC Price Sirf BiQuote se dekh raha hun...\nhttps://biquote.io/api/AUDUSD")
+    price = get_price_sirf_biquote(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nOTC Price: {price}\nSource: Google Wali hi Price - ExchangeRate.host se - Block Nahi Hota\nGoogle Link: https://www.google.com/finance/quote/AUD-USD\n\nTrade tum khud karo.")
+        await update.message.reply_text(f"{pair}\nOTC Price: {price}\nSource: Sirf BiQuote - https://biquote.io/api/{pair.replace('_OTC','')}\n\nTrade tum khud karo.")
     else:
-        await update.message.reply_text(f"{pair} nahi mili.")
+        await update.message.reply_text(f"{pair} BiQuote se nahi mili.")
 
 async def all_price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ki Price Google wali le raha hun - Ek bar me sab...")
-    prices = get_all_google_wali()
-    msg = "Sab OTC Prices - Google Wali - Ek Bar Me:\n\n"
+    await update.message.reply_text("Sab OTC ki Price Sirf BiQuote se le raha hun - Ek bar me sab...")
+    prices = get_all_biquote()
+    msg = "Sab OTC Prices - Sirf BiQuote Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         if pair in prices:
             msg += f"{pair} : {prices[pair]}\n"
         else:
-            p = get_otc_google_wali(pair)
-            if p:
-                msg += f"{pair} : {p}\n"
-            else:
-                msg += f"{pair} : Nahi mili\n"
-    msg += "\nTrade tum khud karo."
+            msg += f"{pair} : BiQuote se Nahi Mili\n"
+    msg += "\nLink: https://biquote.io/api/AUDUSD\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -215,25 +153,25 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
         pair = parts[1].upper()
         if "_OTC" not in pair:
             pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} ka signal Google wali se dekh raha hun...")
-    p1 = get_otc_google_wali(pair)
+    await update.message.reply_text(f"{pair} ka signal Sirf BiQuote se dekh raha hun...")
+    p1 = get_price_sirf_biquote(pair)
     if not p1:
-        await update.message.reply_text(f"{pair} nahi mila.")
+        await update.message.reply_text(f"{pair} BiQuote se nahi mila.")
         return
     time.sleep(2)
-    p2 = get_otc_google_wali(pair)
+    p2 = get_price_sirf_biquote(pair)
     if not p2:
         await update.message.reply_text(f"{pair}\nPrice: {p1}\nAbhi koi signal nahi.")
         return
     sig = "BUY - Upar" if p2 > p1 else "SELL - Neeche" if p2 < p1 else "WAIT"
-    await update.message.reply_text(f"{pair}\nPehle: {p1}\nAbhi: {p2}\nSignal: {sig}")
+    await update.message.reply_text(f"{pair}\nPehle: {p1}\nAbhi: {p2}\nSignal: {sig}\nSource: Sirf BiQuote")
 
 async def all_signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Sab OTC ka Signal Google wali se dekh raha hun - Ek bar me sab...")
-    p1 = get_all_google_wali()
+    await update.message.reply_text("Sab OTC ka Signal Sirf BiQuote se dekh raha hun - Ek bar me sab...")
+    p1 = get_all_biquote()
     time.sleep(2)
-    p2 = get_all_google_wali()
-    msg = "Sab OTC Signals - Google Wali - Ek Bar Me:\n\n"
+    p2 = get_all_biquote()
+    msg = "Sab OTC Signals - Sirf BiQuote Se - Ek Bar Me:\n\n"
     for pair in PAIRS:
         a = p1.get(pair)
         b = p2.get(pair)
@@ -242,6 +180,7 @@ async def all_signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             msg += f"{pair} : {b} - {sig}\n"
         else:
             msg += f"{pair} : Nahi mili\n"
+    msg += "\nTrade tum khud karo."
     await update.message.reply_text(msg)
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -251,13 +190,15 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
             text = text + "_OTC"
         else:
             return
-    price = get_otc_google_wali(text)
+    if text not in PAIRS:
+        return
+    price = get_price_sirf_biquote(text)
     if price:
-        await update.message.reply_text(f"{text}\nOTC Price: {price}\nSource: Google Wali")
+        await update.message.reply_text(f"{text}\nOTC Price: {price}\nSource: Sirf BiQuote")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Google Wali - Block Nahi")
+    print("Bot Started - Sirf BiQuote OTC")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
