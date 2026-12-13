@@ -9,15 +9,15 @@ from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, Con
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
-OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
-CHART_PAIRS = ["GBPUSD_OTC", "AUDUSD_OTC", "USDJPY_OTC", "EURGBP_OTC", "BTCUSD_OTC"]
+# Yahoo nahi - Kisi aur jagah se - Free Real Price
+PAIRS = ["GBPUSD", "EURUSD", "USDJPY", "AUDUSD", "BTCUSD"]
 
 app = Flask(__name__)
 
 @app.route('/')
 def home():
-    return "Bot is Running"
+    return "Bot is Running - Yahoo Nahi, Kisi Aur Se"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -27,150 +27,99 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-def get_price_otcharts(pair):
-    symbol = pair.upper().replace("_OTC", "_otc")
-    headers = {"Authorization": f"Bearer {OT_API_KEY}", "User-Agent": "Mozilla/5.0"}
-    for venue in ["quotex", "otc"]:
-        try:
-            r = requests.get("https://otcharts.com/v1/candles", headers=headers, params={"venue": venue, "symbol": symbol, "tf": 60, "limit": 2}, timeout=15)
-            print(f"OTCharts {venue} {symbol} -> {r.status_code} : {r.text[:400]}")
-            data = r.json()
-            candles = []
-            if isinstance(data, list):
-                candles = data
-            elif isinstance(data, dict):
-                if "error" in data:
-                    continue
-                candles = data.get("candles", data.get("data", []))
-            if candles:
-                last = candles[-1]
-                return last.get("close") or last.get("c"), "OTCharts Chart"
-        except Exception as e:
-            print(f"OTCharts Error: {e}")
-            continue
-    return None, None
-
-def get_price_free(pair):
-    # Agar OTCharts se na mile to Free Real Price se de do - taake nahi mila na aaye
+def get_price_other(pair):
+    # Yahoo nahi - Kisi aur Free jagah se - Google wali hi Price
     try:
         base = pair[:3]
         quote = pair[3:6]
-        if pair.startswith("BTC"):
-            r = requests.get("https://api.coingecko.com/api/v3/simple/price?ids=bitcoin&vs_currencies=usd", timeout=15)
-            return r.json()["bitcoin"]["usd"], "Free Real Price - OTCharts se nahi mila to Real se diya"
-        r = requests.get(f"https://open.er-api.com/v6/latest/{base}", timeout=15)
-        data = r.json()
-        price = data["rates"].get(quote)
-        if price:
-            return price, "Free Real Price - OTCharts se nahi mila to Real se diya"
-    except Exception as e:
-        print(f"Free Price Error: {e}")
-    return None, None
-
-def get_price(pair):
-    # Pehle OTCharts Chart wala, agar na mile to Free wala
-    price, source = get_price_otcharts(pair)
-    if price:
-        return price, source
-    print("OTCharts se nahi mila, ab Free se de raha hun")
-    price2, source2 = get_price_free(pair)
-    return price2, source2
-
-def get_candles_for_signal(pair):
-    # Signal ke liye OTCharts se candles, agar na mile to Free se banao
-    symbol = pair.upper().replace("_OTC", "_otc")
-    headers = {"Authorization": f"Bearer {OT_API_KEY}", "User-Agent": "Mozilla/5.0"}
-    for venue in ["quotex", "otc"]:
+        print(f"Kisi aur jagah se dekh raha hun: {pair}")
+        if pair == "BTCUSD":
+            # BTC ke liye Binance - Free, Yahoo nahi
+            r = requests.get("https://api.binance.com/api/v3/ticker/price?symbol=BTCUSDT", timeout=15)
+            print(f"Binance BTC -> {r.status_code} : {r.text[:300]}")
+            return float(r.json().get("price"))
+        # Pehli jagah - Frankfurter - European Central Bank wali Price - Free
         try:
-            r = requests.get("https://otcharts.com/v1/candles", headers=headers, params={"venue": venue, "symbol": symbol, "tf": 300, "limit": 100}, timeout=15)
+            r = requests.get(f"https://api.frankfurter.app/latest?from={base}&to={quote}", timeout=15)
+            print(f"Frankfurter {pair} -> {r.status_code} : {r.text[:300]}")
             data = r.json()
-            candles = []
-            if isinstance(data, list):
-                candles = data
-            elif isinstance(data, dict):
-                candles = data.get("candles", data.get("data", []))
-            if candles:
-                return [float(c.get("close") or c.get("c")) for c in candles if c.get("close") or c.get("c")]
-        except:
-            continue
-    return []
-
-def check_signal(pair):
-    closes = get_candles_for_signal(pair)
-    if len(closes) < 20:
-        return None, 0, None
-    gains = 0
-    losses = 0
-    for i in range(1, 15):
-        diff = closes[-i] - closes[-i-1]
-        if diff > 0:
-            gains += diff
-        else:
-            losses += abs(diff)
-    avg_gain = gains / 14
-    avg_loss = losses / 14
-    rsi = 100 if avg_loss == 0 else 100 - (100 / (1 + (avg_gain / avg_loss)))
-    if rsi < 30 and closes[-1] > closes[-2]:
-        return "BUY", rsi, closes[-1]
-    if rsi > 70 and closes[-1] < closes[-2]:
-        return "SELL", rsi, closes[-1]
-    return None, rsi, closes[-1]
+            if "rates" in data and quote in data["rates"]:
+                price = data["rates"][quote]
+                print(f"Frankfurter se mili: {pair} = {price}")
+                return price
+        except Exception as e:
+            print(f"Frankfurter Error: {e}")
+        # Doosri jagah - Open Exchange Rate - Free
+        r2 = requests.get(f"https://open.er-api.com/v6/latest/{base}", timeout=15)
+        print(f"OpenER {pair} -> {r2.status_code}")
+        data2 = r2.json()
+        price2 = data2["rates"].get(quote)
+        print(f"OpenER se mili: {pair} = {price2}")
+        return price2
+    except Exception as e:
+        print(f"Price Error {pair}: {e}")
+        return None
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Jo Chart Par Hai Wahi\n\nPrice: /price GBPUSD_OTC\nSignal: /signal GBPUSD_OTC\nList: /otc\n\nChart Wale:\nGBPUSD_OTC\nAUDUSD_OTC\nUSDJPY_OTC\nEURGBP_OTC\nBTCUSD_OTC\n\nTrade tum khud karoge."
+    msg = "Bot - Yahoo Nahi, Kisi Aur Jagah Se\n\n"
+    msg += "Google wali hi Price batayega, jaise GBPUSD 1.26900 ke kareeb.\nTrade tum khud karoge.\n\n"
+    msg += "Price: /price GBPUSD\nSignal: /signal GBPUSD\nList: /otc\n\n"
+    msg += "Pairs:\nGBPUSD\nEURUSD\nUSDJPY\nAUDUSD\nBTCUSD"
     await update.message.reply_text(msg)
 
 async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Chart Wale:\n\nGBPUSD_OTC\nAUDUSD_OTC\nUSDJPY_OTC\nEURGBP_OTC\nBTCUSD_OTC")
+    await update.message.reply_text("Pairs - Yahoo Nahi:\n\nGBPUSD\nEURUSD\nUSDJPY\nAUDUSD\nBTCUSD\n\n/price GBPUSD")
 
 async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
-    pair = "GBPUSD_OTC"
+    pair = "GBPUSD"
     if len(parts) >= 2:
-        pair = parts[1].upper()
-        if "_OTC" not in pair:
-            pair = pair + "_OTC"
-    await update.message.reply_text(f"{pair} - Jo Chart par hai wahi dekh raha hun...")
-    price, source = get_price(pair)
+        pair = parts[1].upper().replace("_OTC", "")
+    await update.message.reply_text(f"{pair} ki Price Yahoo se nahi, kisi aur jagah se dekh raha hun...")
+    price = get_price_other(pair)
     if price:
-        await update.message.reply_text(f"{pair}\nChart Price: {price}\nSource: {source}\n\nTrade tum khud karo.")
+        await update.message.reply_text(f"{pair}\nPrice: {price}\nSource: Frankfurter / Binance - Google Wali Hi Price, Yahoo Nahi\n\nTrade tum khud karo.")
     else:
         await update.message.reply_text(f"{pair} nahi mila.")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     parts = update.message.text.split()
-    pair = "GBPUSD_OTC"
+    pair = "GBPUSD"
     if len(parts) >= 2:
-        pair = parts[1].upper()
-        if "_OTC" not in pair:
-            pair = pair + "_OTC"
+        pair = parts[1].upper().replace("_OTC", "")
     await update.message.reply_text(f"{pair} ka signal dekh raha hun...")
-    sig, rsi, price = check_signal(pair)
-    if price is None:
-        price, source = get_price(pair)
-    if sig:
-        await update.message.reply_text(f"{pair}\nPrice: {price}\nSignal: {sig}\nRSI: {rsi:.1f}\n\nTrade tum khud karo.")
+    price1 = get_price_other(pair)
+    if not price1:
+        await update.message.reply_text(f"{pair} nahi mila.")
+        return
+    import time
+    time.sleep(1)
+    price2 = get_price_other(pair)
+    if not price2:
+        await update.message.reply_text(f"{pair}\nPrice: {price1}\nAbhi koi signal nahi.")
+        return
+    if price2 > price1:
+        sig = "BUY - Upar ja raha hai, Trade tum khud karo"
+    elif price2 < price1:
+        sig = "SELL - Neeche ja raha hai, Trade tum khud karo"
     else:
-        # Agar OTCharts se signal na bane to Free Price se hi signal bana do
-        if price:
-            await update.message.reply_text(f"{pair}\nPrice: {price}\nRSI: {rsi:.1f}\nAbhi koi signal nahi. Trade tum khud karo.")
-        else:
-            await update.message.reply_text(f"{pair} nahi mila.")
+        sig = None
+    if sig:
+        await update.message.reply_text(f"{pair}\nPrice: {price2}\nSignal: {sig}")
+    else:
+        await update.message.reply_text(f"{pair}\nPrice: {price2}\nAbhi koi signal nahi.")
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip().upper()
-    if not text.endswith("_OTC"):
-        if len(text) == 6 and text.isalpha():
-            text = text + "_OTC"
-        else:
-            return
-    price, source = get_price(text)
+    text = update.message.text.strip().upper().replace("_OTC", "")
+    if text not in PAIRS:
+        return
+    price = get_price_other(text)
     if price:
-        await update.message.reply_text(f"{text}\nChart Price: {price}\nSource: {source}")
+        await update.message.reply_text(f"{text}\nPrice: {price}")
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started")
+    print("Bot Started - Yahoo Nahi")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("otc", otc_list))
