@@ -6,16 +6,13 @@ from flask import Flask
 from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
-# Logging
 logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
 
-# Tokens - Render Environment se
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
 BASE_URL = "https://api.otcharts.com/v1"
 
-# Flask - Render ko zinda rakhne ke liye
 app = Flask(__name__)
 
 @app.route('/')
@@ -30,15 +27,16 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-# ---- OTCharts Functions ----
 def get_live_price(broker, pair):
     try:
         url = f"{BASE_URL}/price"
         headers = {"Authorization": f"Bearer {OT_API_KEY}"}
         params = {"broker": broker, "symbol": pair}
         r = requests.get(url, headers=headers, params=params, timeout=15)
+        print("OTCharts Price Response:", r.text[:500])
         return r.json()
     except Exception as e:
+        print("Price Error:", e)
         return {"error": str(e)}
 
 def get_candles(broker, pair, timeframe="5m", limit=100):
@@ -79,9 +77,8 @@ def check_signal(candles):
         return "SELL 🔴", rsi
     return None, rsi
 
-# ---- Commands ----
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "👋 **OTC Signal Bot تیار ہے!**\n\n"
+    msg = "OTC Signal Bot تیار ہے!\n\n"
     msg += "📊 پرائس کے لیے:\n`/price EURUSD_OTC`\n\n"
     msg += "📈 سگنل کے لیے:\n`/signal EURUSD_OTC`\n\n"
     msg += "📋 لسٹ کے لیے:\n`/otc`\n\n"
@@ -104,13 +101,15 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pair = parts[2].upper()
         await update.message.reply_text(f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
         data = get_live_price(broker, pair)
-        price = data.get("price") or data.get("close") or data.get("last")
+        price = data.get("price") or data.get("close") or data.get("last") or data.get("data", {}).get("price") if isinstance(data.get("data"), dict) else None
+        if not price and isinstance(data, dict):
+            price = data.get("price") or data.get("close") or data.get("last")
         payout = data.get("payout", "N/A")
         if price:
             msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n💵 **Payout:** {payout}%\n🕐 **Source:** OTCharts Live"
             await update.message.reply_text(msg, parse_mode="Markdown")
         else:
-            await update.message.reply_text(f"❌ {pair} نہیں ملا۔ ایسے لکھو: /price EURUSD_OTC")
+            await update.message.reply_text(f"❌ {pair} نہیں ملا۔ API جواب: {str(data)[:200]}")
     except Exception as e:
         await update.message.reply_text(f"Error: {e}")
 
@@ -150,7 +149,6 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     except:
         pass
 
-# ---- Main ----
 if __name__ == '__main__':
     keep_alive()
     print("Bot Started...")
@@ -161,4 +159,4 @@ if __name__ == '__main__':
     application.add_handler(CommandHandler("price", price_cmd))
     application.add_handler(CommandHandler("signal", signal_cmd))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
-    application.run_polling()
+    application.run_polling(drop_pending_updates=True)
