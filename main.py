@@ -10,11 +10,12 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
+# نئے 2 Variable - Login کے لیے
+OT_EMAIL = os.getenv("OTCHARTS_EMAIL")
+OT_PASSWORD = os.getenv("OTCHARTS_PASSWORD")
 
-# بس یہی ایک لنک ہے، اسی سے پرائس لینی ہے
 OTCHARTS_LINK = "https://otcharts.com/v1/candles"
 
-# سب OTC Pairs - Quotex + Pocket Option دونوں کے
 ALL_PAIRS = [
     "EURUSD_OTC", "GBPUSD_OTC", "USDJPY_OTC", "AUDUSD_OTC",
     "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC",
@@ -26,7 +27,7 @@ ALL_PAIRS = [
     "USDTRY_OTC", "USDZAR_OTC", "USDBRL_OTC", "USDRUB_OTC",
     "BTCUSD_OTC", "ETHUSD_OTC", "LTCUSD_OTC", "XRPUSD_OTC",
     "DOGEUSD_OTC", "SOLUSD_OTC", "ADAUSD_OTC", "BNBUSD_OTC",
-    "EURTRY_OTC", "GBPUSD_OTC", "GOLD_OTC", "SILVER_OTC",
+    "EURTRY_OTC", "GOLD_OTC", "SILVER_OTC",
     "US30_OTC", "US100_OTC", "SPX500_OTC", "UK100_OTC"
 ]
 
@@ -44,11 +45,10 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-def get_data(pair, tf=300, limit=100):
-    # EURUSD_OTC سے EURUSD نکالو
+# ===== 1. PEHLE API SE TRY KARO =====
+def get_data_api(pair, tf=300, limit=100):
     base = pair.upper().replace("_OTC", "").replace("-OTC", "").replace("_otc", "").strip()
     headers = {"Authorization": f"Bearer {OT_API_KEY}"}
-    # چاروں نام ٹرائی کرو - جو مل جائے وہی صحیح ہے
     tries = [
         ("quotex", f"{base}_otc"),
         ("otc", f"{base}_otc"),
@@ -59,7 +59,7 @@ def get_data(pair, tf=300, limit=100):
         try:
             params = {"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}
             r = requests.get(OTCHARTS_LINK, headers=headers, params=params, timeout=15)
-            print(f"Trying venue={venue} symbol={symbol} -> {r.status_code}")
+            print(f"API Trying venue={venue} symbol={symbol} -> {r.status_code}")
             data = r.json()
             candles = []
             if isinstance(data, list):
@@ -67,12 +67,74 @@ def get_data(pair, tf=300, limit=100):
             elif isinstance(data, dict):
                 candles = data.get("candles", data.get("data", []))
             if candles:
-                print(f"MIL GAYA! venue={venue} symbol={symbol} candles={len(candles)}")
+                print(f"API SE MIL GAYA! venue={venue} symbol={symbol}")
                 return candles
         except Exception as e:
-            print(f"Try {venue} {symbol} Error: {e}")
+            print(f"API Try {venue} {symbol} Error: {e}")
             continue
     return []
+
+# ===== 2. AGAR API SE NA MILE TO LOGIN SE TRY KARO =====
+def get_data_login(pair, tf=300, limit=100):
+    try:
+        if not OT_EMAIL or not OT_PASSWORD:
+            print("Login wale Variable nahi hain - OTCHARTS_EMAIL / OTCHARTS_PASSWORD check karo")
+            return []
+        print(f"API se nahi mila, ab Login se try kar raha hun: {pair}")
+        session = requests.Session()
+        session.headers.update({"User-Agent": "Mozilla/5.0"})
+        # Login karo
+        login_urls = [
+            "https://otcharts.com/login",
+            "https://otcharts.com/api/login",
+            "https://otcharts.com/auth/login",
+        ]
+        logged_in = False
+        for login_url in login_urls:
+            try:
+                r = session.post(login_url, data={"email": OT_EMAIL, "password": OT_PASSWORD}, timeout=15, allow_redirects=True)
+                print(f"Login try {login_url} -> {r.status_code}")
+                if r.status_code in [200, 302]:
+                    logged_in = True
+                    break
+            except Exception as e:
+                print(f"Login {login_url} Error: {e}")
+                continue
+        if not logged_in:
+            print("Login nahi hua")
+            return []
+        # Login ke baad wahi candles wala link cookies ke sath mangoo
+        base = pair.upper().replace("_OTC", "").replace("-OTC", "").replace("_otc", "").strip()
+        for venue, symbol in [("quotex", f"{base}_otc"), ("otc", f"{base}_otc"), ("quotex", base), ("otc", base)]:
+            try:
+                params = {"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}
+                r = session.get(OTCHARTS_LINK, params=params, timeout=15)
+                print(f"Login ke baad Trying venue={venue} symbol={symbol} -> {r.status_code} : {r.text[:400]}")
+                data = r.json()
+                candles = []
+                if isinstance(data, list):
+                    candles = data
+                elif isinstance(data, dict):
+                    candles = data.get("candles", data.get("data", []))
+                if candles:
+                    print(f"LOGIN SE MIL GAYA! venue={venue} symbol={symbol}")
+                    return candles
+            except Exception as e:
+                print(f"Login Try {venue} {symbol} Error: {e}")
+                continue
+        return []
+    except Exception as e:
+        print(f"Login Function Error: {e}")
+        return []
+
+# ===== 3. DONO KO JODO - PEHLE API, PHIR LOGIN =====
+def get_data(pair, tf=300, limit=100):
+    candles = get_data_api(pair, tf, limit)
+    if candles:
+        return candles
+    print("API se nahi mila, ab Login se dekh raha hun...")
+    candles = get_data_login(pair, tf, limit)
+    return candles
 
 def get_price(pair):
     candles = get_data(pair, 60, 2)
@@ -143,7 +205,7 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             msg = f"{pair}\n\nLive Price: {price}\nSource: OTCharts Live"
             await update.message.reply_text(msg)
         else:
-            await update.message.reply_text(f"{pair} nahi mila. OTCharts me is naam se pair check karo.")
+            await update.message.reply_text(f"{pair} nahi mila. API aur Login dono se try kiya.")
     except Exception as e:
         await update.message.reply_text(f"Error: {e}")
 
@@ -198,7 +260,6 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
     try:
         text = update.message.text.strip().upper()
         if not text.endswith("_OTC"):
-            # Agar sirf EURUSD likha to OTC laga do
             if len(text) == 6 and text.isalpha():
                 text = text + "_OTC"
             else:
@@ -215,6 +276,8 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 if __name__ == '__main__':
     keep_alive()
     print("Bot Started...")
+    print(f"Email Variable hai? {'YES' if OT_EMAIL else 'NO'}")
+    print(f"Password Variable hai? {'YES' if OT_PASSWORD else 'NO'}")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("help", start))
