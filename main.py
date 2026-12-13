@@ -11,7 +11,8 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
-BASE_URL = "https://api.otcharts.com/v1"
+# صحیح BASE_URL - api.otcharts.com نہیں، otcharts.com ہے
+BASE_URL = "https://otcharts.com"
 
 app = Flask(__name__)
 
@@ -27,31 +28,46 @@ def keep_alive():
     t = threading.Thread(target=run_flask)
     t.start()
 
-def get_live_price(broker, pair):
-    try:
-        url = f"{BASE_URL}/price"
-        headers = {"Authorization": f"Bearer {OT_API_KEY}"}
-        params = {"broker": broker, "symbol": pair}
-        r = requests.get(url, headers=headers, params=params, timeout=15)
-        print("OTCharts Response:", r.text[:500])
-        return r.json()
-    except Exception as e:
-        print("Price Error:", e)
-        return {"error": str(e)}
-
 def get_candles(broker, pair, timeframe="5m", limit=100):
     try:
-        url = f"{BASE_URL}/candles"
+        # Quotex کے لیے venue=quotex, Pocket Option کے لیے venue=otc
+        venue = "quotex" if broker == "quotex" else "otc"
+        # Symbol ایسا ہونا چاہیے: EURUSD_otc
+        symbol = pair.lower()  # EURUSD_OTC -> eurusd_otc
+        # timeframe: 5m -> 300 seconds
+        tf_map = {"1m": 60, "5m": 300, "15m": 900, "1h": 3600}
+        tf = tf_map.get(timeframe, 300)
+        url = f"{BASE_URL}/v1/candles"
         headers = {"Authorization": f"Bearer {OT_API_KEY}"}
-        params = {"broker": broker, "symbol": pair, "timeframe": timeframe, "limit": limit}
+        params = {"venue": venue, "symbol": symbol, "tf": tf, "limit": limit}
         r = requests.get(url, headers=headers, params=params, timeout=15)
+        print("OTCharts Candles:", r.text[:500])
         data = r.json()
-        return data.get("candles", [])
-    except:
+        # data list بھی ہو سکتی ہے، dict بھی
+        if isinstance(data, list):
+            return data
+        return data.get("candles", data.get("data", []))
+    except Exception as e:
+        print("Candles Error:", e)
         return []
 
+def get_live_price(broker, pair):
+    try:
+        candles = get_candles(broker, pair, "1m", 2)
+        if candles and len(candles) > 0:
+            last = candles[-1]
+            price = last.get("close") or last.get("price") or last.get("c")
+            return {"price": price, "close": price}
+        return {"error": "no candles"}
+    except Exception as e:
+        return {"error": str(e)}
+
 def check_signal(candles):
-    closes = [c["close"] for c in candles]
+    closes = []
+    for c in candles:
+        v = c.get("close") or c.get("c") or c.get("price")
+        if v:
+            closes.append(float(v))
     if len(closes) < 20:
         return None, 0
     gains = 0
@@ -101,10 +117,9 @@ async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             pair = parts[2].upper()
         await update.message.reply_text(f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
         data = get_live_price(broker, pair)
-        price = data.get("price") or data.get("close") or data.get("last")
-        payout = data.get("payout", "N/A")
+        price = data.get("price") or data.get("close")
         if price:
-            msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n💵 **Payout:** {payout}%\n🕐 **Source:** OTCharts Live"
+            msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n🕐 **Source:** OTCharts Live"
             await update.message.reply_text(msg, parse_mode="Markdown")
         else:
             await update.message.reply_text(f"❌ {pair} نہیں ملا۔ API جواب: {str(data)[:200]}")
