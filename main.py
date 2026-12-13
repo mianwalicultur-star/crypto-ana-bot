@@ -13,7 +13,6 @@ logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 PAIRS = ["AUDUSD_OTC", "GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC", "AUDJPY_OTC", "NZDUSD_OTC", "USDCHF_OTC", "BTCUSD_OTC"]
 
-# Balance + MTG
 START_BALANCE = 10000.0
 balance = START_BALANCE
 BASE_AMOUNT = 10.0
@@ -28,7 +27,7 @@ auto_trading_on = False
 app = Flask(__name__)
 @app.route('/')
 def home():
-    return f"Bot Running - Intelligent Pullback - Balance: {balance}"
+    return f"Bot Running - Pullback + Duniya ke Sare Analysis"
 
 def run_flask():
     port = int(os.environ.get("PORT", 10000))
@@ -84,101 +83,230 @@ def rsi(prices, period=14):
     rs = avg_gain / avg_loss
     return 100 - (100 / (1 + rs))
 
-# --- INTELLIGENT + PULLBACK LOGIC ---
-def get_intelligent_pullback(pair):
+def stochastic(candles, period=14):
+    if len(candles) < period:
+        return 50
+    recent = candles[-period:]
+    low = min(c["low"] for c in recent)
+    high = max(c["high"] for c in recent)
+    if high == low:
+        return 50
+    return (candles[-1]["close"] - low) / (high - low) * 100
+
+def adx(candles, period=14):
+    if len(candles) < period + 1:
+        return 20
+    ups = 0
+    downs = 0
+    for i in range(1, len(candles[-period:])):
+        d = candles[-period:][i]["close"] - candles[-period:][i-1]["close"]
+        if d > 0:
+            ups += d
+        else:
+            downs += -d
+    if ups + downs == 0:
+        return 20
+    return abs(ups - downs) / (ups + downs) * 100
+
+def atr(candles, period=14):
+    if len(candles) < period + 1:
+        return 0
+    trs = []
+    for i in range(1, len(candles[-period:])):
+        c = candles[-period:][i]
+        p = candles[-period:][i-1]
+        trs.append(max(c["high"] - c["low"], abs(c["high"] - p["close"]), abs(c["low"] - p["close"])))
+    return sum(trs) / len(trs) if trs else 0
+
+def bollinger(prices, period=20):
+    if len(prices) < period:
+        return None, None, None
+    mid = sum(prices[-period:]) / period
+    std = (sum((x - mid) ** 2 for x in prices[-period:]) / period) ** 0.5
+    return mid + 2*std, mid, mid - 2*std
+
+def ichimoku(candles):
+    if len(candles) < 26:
+        return "NONE"
+    high9 = max(c["high"] for c in candles[-9:])
+    low9 = min(c["low"] for c in candles[-9:])
+    tenkan = (high9 + low9) / 2
+    high26 = max(c["high"] for c in candles[-26:])
+    low26 = min(c["low"] for c in candles[-26:])
+    kijun = (high26 + low26) / 2
+    price = candles[-1]["close"]
+    if price > tenkan and price > kijun:
+        return "BUY"
+    elif price < tenkan and price < kijun:
+        return "SELL"
+    return "NONE"
+
+# --- PULLBACK + DUNIYA KE SARE ANALYSIS ---
+def get_pullback_all_analysis(pair):
     candles = get_candles(pair, 100)
     if len(candles) < 50:
         return None
     closes = [c["close"] for c in candles]
     last = candles[-1]
+    prev = candles[-2]
     price = last["close"]
-    # Trend
+    votes = []
+    details = []
+
+    # 1. Trend - EMA 9,21,50
     e9 = ema(closes, 9)
     e21 = ema(closes, 21)
     e50 = ema(closes, 50)
-    trend = "NONE"
+    trend = "SIDEWAYS"
     trend_dir = "NONE"
     if e9 and e21 and e50 and e9 > e21 > e50 and price > e50:
         trend = "UPTREND"
         trend_dir = "BUY"
+        votes.append("BUY")
+        details.append("Trend EMA: BUY")
     elif e9 and e21 and e50 and e9 < e21 < e50 and price < e50:
         trend = "DOWNTREND"
         trend_dir = "SELL"
+        votes.append("SELL")
+        details.append("Trend EMA: SELL")
     else:
         return None
-    # Support Resistance - Pullback Level
+
+    # 2. ADX
+    adx_v = adx(candles)
+    details.append(f"ADX {adx_v:.0f} - {'Mazboot' if adx_v > 25 else 'Kamzor'}")
+
+    # 3. RSI
+    r = rsi(closes)
+    if r < 30:
+        votes.append("BUY")
+        details.append(f"RSI {r:.0f} Oversold BUY")
+    elif r > 70:
+        votes.append("SELL")
+        details.append(f"RSI {r:.0f} Overbought SELL")
+    elif r < 45:
+        votes.append("BUY")
+        details.append(f"RSI {r:.0f} BUY")
+    elif r > 55:
+        votes.append("SELL")
+        details.append(f"RSI {r:.0f} SELL")
+
+    # 4. MACD
+    e12 = ema(closes, 12)
+    e26 = ema(closes, 26)
+    macd_v = (e12 - e26) if e12 and e26 else 0
+    if macd_v > 0:
+        votes.append("BUY")
+        details.append("MACD: BUY")
+    else:
+        votes.append("SELL")
+        details.append("MACD: SELL")
+
+    # 5. Stochastic
+    stoch = stochastic(candles)
+    if stoch < 20:
+        votes.append("BUY")
+        details.append(f"Stochastic {stoch:.0f} BUY")
+    elif stoch > 80:
+        votes.append("SELL")
+        details.append(f"Stochastic {stoch:.0f} SELL")
+
+    # 6. Bollinger
+    upper, mid, lower = bollinger(closes)
+    if upper and price <= lower:
+        votes.append("BUY")
+        details.append("Bollinger: BUY Lower se")
+    elif upper and price >= upper:
+        votes.append("SELL")
+        details.append("Bollinger: SELL Upper se")
+    elif mid and price > mid:
+        votes.append("BUY")
+        details.append("Bollinger: BUY Mid upar")
+    elif mid and price < mid:
+        votes.append("SELL")
+        details.append("Bollinger: SELL Mid neeche")
+
+    # 7. Support Resistance
     recent = candles[-30:]
     resistance = max(c["high"] for c in recent)
     support = min(c["low"] for c in recent)
-    mid = (resistance + support) / 2
-    r = rsi(closes)
-    # --- PULLBACK LOGIC - Sab se Important ---
-    # Agar Trend DOWNTREND hai aur Price abhi neeche hai - Abhi SELL mat lo
-    # Wait karo - Price Upar Resistance tak jaye - Wahan se SELL lo
-    # Agar Trend UPTREND hai aur Price abhi upar hai - Abhi BUY mat lo
-    # Wait karo - Price Neeche Support tak aaye - Wahan se BUY lo
-    pullback_needed = False
-    entry_price = price
-    wait_reason = ""
-    entry_in_min = 0
-    if trend_dir == "SELL":
-        # SELL ke liye Price ko Upar jana chahiye - Pullback Upar
-        # Agar Price Resistance se door hai (neeche hai) to Wait karo
-        dist_to_res = (resistance - price) / price * 10000  # pips
-        if dist_to_res > 2:  # 2 pips se zyada door hai - Abhi mat lo
-            pullback_needed = True
-            entry_price = resistance  # Resistance par ja kar SELL lo
-            # Kitni der me wahan pahunchegi? - Pichli Speed se
-            # Agar Market tez hai to 1-2 Min, Aahista hai to 3-4 Min
-            entry_in_min = 2 if dist_to_res < 5 else 3
-            wait_reason = f"Abhi SELL mat lo - Market abhi neeche hai {price:.5f} par - Thora Upar jayegi {resistance:.5f} tak - Wahan se SELL lo - Phir Neeche jayegi"
-        else:
-            # Price Resistance ke kareeb hai - Abhi SELL lo - Pullback ho gaya
-            entry_price = price
-            entry_in_min = 0
-            wait_reason = f"Pullback ho gaya - Market Resistance {resistance:.5f} par aa gayi - Abhi SELL lo"
-    elif trend_dir == "BUY":
-        dist_to_sup = (price - support) / price * 10000
-        if dist_to_sup > 2:
-            pullback_needed = True
-            entry_price = support
-            entry_in_min = 2 if dist_to_sup < 5 else 3
-            wait_reason = f"Abhi BUY mat lo - Market abhi upar hai {price:.5f} par - Thora Neeche girayegi {support:.5f} tak - Wahan se BUY lo - Phir Upar jayegi"
-        else:
-            entry_price = price
-            entry_in_min = 0
-            wait_reason = f"Pullback ho gaya - Market Support {support:.5f} par aa gayi - Abhi BUY lo"
-
-    # --- Agle 3 Min ka Socho - Prediction ---
-    # Pichli 10 Candle ki Speed se Agle 3 Min me kahan jayegi?
-    if len(closes) >= 10:
-        speed = (closes[-1] - closes[-10]) / 10  # Per Min kitni chalti hai
-        # Agar Trend SELL hai aur Pullback ke baad SELL loge to 3 Min me kahan jayegi?
-        if trend_dir == "SELL":
-            target_3min = entry_price + speed * 3  # Speed Negative hogi - Neeche jayegi
-            # Agar Target Entry se Neeche hai to hi SELL lo - Warna mat lo
-            if target_3min >= entry_price:
-                return None  # 3 Min me Neeche nahi jayegi - Signal mat do
-        else:
-            target_3min = entry_price + speed * 3
-            if target_3min <= entry_price:
-                return None
-
-    # --- Duniya ke Sare Analysis - Vote ---
-    votes = [trend_dir]
-    if r < 35:
+    if price <= support + (resistance - support) * 0.25:
         votes.append("BUY")
-    elif r > 65:
+        details.append(f"Support {support:.5f} BUY")
+    elif price >= resistance - (resistance - support) * 0.25:
         votes.append("SELL")
-    elif e9 and e21 and e9 > e21:
+        details.append(f"Resistance {resistance:.5f} SELL")
+
+    # 8. Fibonacci
+    high30 = max(c["high"] for c in candles[-30:])
+    low30 = min(c["low"] for c in candles[-30:])
+    fib50 = high30 - (high30 - low30) * 0.5
+    if abs(price - fib50) / price < 0.001:
+        votes.append("BUY" if price > fib50 else "SELL")
+        details.append(f"Fibonacci 50: {fib50:.5f}")
+
+    # 9. Ichimoku
+    ichi = ichimoku(candles)
+    if ichi != "NONE":
+        votes.append(ichi)
+        details.append(f"Ichimoku: {ichi}")
+
+    # 10. BOS / CHOCH
+    last_high = max(c["high"] for c in candles[-10:-1])
+    last_low = min(c["low"] for c in candles[-10:-1])
+    if price > last_high:
         votes.append("BUY")
+        details.append("BOS: BUY High toda")
+    elif price < last_low:
+        votes.append("SELL")
+        details.append("BOS: SELL Low toda")
+
+    # 11. Order Block
+    ob = max(candles[-15:], key=lambda x: abs(x["close"] - x["open"]))
+    if ob["close"] > ob["open"] and abs(price - ob["low"]) / price < 0.001:
+        votes.append("BUY")
+        details.append("Order Block: BUY")
+    elif ob["close"] < ob["open"] and abs(price - ob["high"]) / price < 0.001:
+        votes.append("SELL")
+        details.append("Order Block: SELL")
+
+    # 12. FVG
+    if len(candles) >= 3:
+        c1 = candles[-3]
+        c3 = candles[-1]
+        if c1["high"] < c3["low"]:
+            votes.append("BUY")
+            details.append("FVG: BUY Gap Upar")
+        elif c1["low"] > c3["high"]:
+            votes.append("SELL")
+            details.append("FVG: SELL Gap Neeche")
+
+    # 13. Liquidity
+    if abs(price - resistance) / price < 0.0005:
+        votes.append("SELL")
+        details.append("Liquidity: SELL High ki")
+    elif abs(price - support) / price < 0.0005:
+        votes.append("BUY")
+        details.append("Liquidity: BUY Low ki")
+
+    # 14. Candle + Fake Breakout
+    if prev["high"] > last_high and last["close"] < last_high:
+        votes.append("SELL")
+        details.append("Fake Breakout: SELL")
+    elif prev["low"] < last_low and last["close"] > last_low:
+        votes.append("BUY")
+        details.append("Fake Breakout: BUY")
+    elif last["close"] > last["open"]:
+        votes.append("BUY")
+        details.append("Candle: Green BUY")
     else:
         votes.append("SELL")
-    e12 = ema(closes, 12)
-    e26 = ema(closes, 26)
-    votes.append("BUY" if e12 and e26 and e12 > e26 else "SELL")
-    votes.append("BUY" if price < (support + resistance) / 2 else "SELL")
-    votes.append("BUY" if last["close"] > last["open"] else "SELL")
+        details.append("Candle: Red SELL")
+
+    # 15. ATR
+    atr_v = atr(candles)
+    details.append(f"ATR: {atr_v:.5f}")
+
     buy_v = votes.count("BUY")
     sell_v = votes.count("SELL")
     total = len(votes)
@@ -196,31 +324,62 @@ def get_intelligent_pullback(pair):
         return None
     if acc < 70:
         return None
-    # Candle Time - Agle 3 Min ke hisab se
+
+    # --- PULLBACK - Ab Pullback bhi check karo ---
+    pullback_needed = False
+    entry_price = price
+    wait_reason = ""
+    entry_in_min = 0
+    if final == "SELL":
+        dist = (resistance - price) / price * 10000
+        if dist > 2:
+            pullback_needed = True
+            entry_price = resistance
+            entry_in_min = 2 if dist < 5 else 3
+            wait_reason = f"Abhi SELL mat lo - Market {price:.5f} par neeche hai - Upar {resistance:.5f} tak jayegi - Wahan se SELL lo"
+        else:
+            wait_reason = f"Pullback ho gaya - Market Resistance {resistance:.5f} par hai - Abhi SELL lo"
+    else:
+        dist = (price - support) / price * 10000
+        if dist > 2:
+            pullback_needed = True
+            entry_price = support
+            entry_in_min = 2 if dist < 5 else 3
+            wait_reason = f"Abhi BUY mat lo - Market {price:.5f} par upar hai - Neeche {support:.5f} tak girayegi - Wahan se BUY lo"
+        else:
+            wait_reason = f"Pullback ho gaya - Market Support {support:.5f} par hai - Abhi BUY lo"
+
+    # Agle 3 Min ka Socho
+    if len(closes) >= 10:
+        speed = (closes[-1] - closes[-10]) / 10
+        target_3min = entry_price + speed * 3
+        if final == "SELL" and target_3min >= entry_price:
+            return None
+        if final == "BUY" and target_3min <= entry_price:
+            return None
+    else:
+        target_3min = entry_price
+
     if acc >= 85:
         candle_tf, expiry_min = "M1", 1
     elif acc >= 78:
         candle_tf, expiry_min = "M3", 3
     else:
         candle_tf, expiry_min = "M5", 5
-    # Agar Pullback chahiye to Entry Time Thora Baad me - Abhi nahi
-    return {"pair": pair, "price": price, "sig": final, "acc": acc, "trend": trend, "support": support, "resistance": resistance, "candle_tf": candle_tf, "expiry_min": expiry_min, "pullback_needed": pullback_needed, "entry_price": entry_price, "wait_reason": wait_reason, "entry_in_min": entry_in_min, "target_3min": target_3min if 'target_3min' in locals() else entry_price}
 
-def get_all_intelligent():
+    return {"pair": pair, "price": price, "sig": final, "acc": acc, "trend": trend, "support": support, "resistance": resistance, "candle_tf": candle_tf, "expiry_min": expiry_min, "pullback_needed": pullback_needed, "entry_price": entry_price, "wait_reason": wait_reason, "entry_in_min": entry_in_min, "target_3min": target_3min, "details": details}
+
+def get_all_both():
     now = datetime.now(timezone.utc) + timedelta(hours=5)
-    # Entry Time - Pullback ke hisab se - Abhi nahi, Thora Baad me
-    # Agar Pullback 2 Min me hoga to Entry 2 Min baad
     all_pairs = []
     for pair in PAIRS:
-        res = get_intelligent_pullback(pair)
+        res = get_pullback_all_analysis(pair)
         if not res:
             continue
-        # Entry Time - Pullback ke baad
         if res["pullback_needed"]:
             entry_dt = (now + timedelta(minutes=res["entry_in_min"] + 1)).replace(second=0, microsecond=0)
         else:
             entry_dt = (now + timedelta(minutes=1)).replace(second=0, microsecond=0)
-        # Candle Time ke hisab se Entry ko Adjust - M3 ke liye 3 ka Multiple, M5 ke liye 5 ka
         if res["candle_tf"] == "M3":
             m = entry_dt.minute
             add = (3 - (m % 3)) % 3
@@ -248,68 +407,40 @@ def get_mtg_amount():
     return BASE_AMOUNT * (2 ** mtg_level)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = "Bot - Intelligent + Pullback - Samajhdar\n\n"
-    msg += "Ab Bot aise kaam karega:\n"
-    msg += "- SELL ke liye pehle Upar jane ka wait karega\n"
-    msg += "- BUY ke liye pehle Neeche girne ka wait karega\n"
-    msg += "- Agle 3 Min ka sochega\n"
-    msg += "- Har bar naya Signal dega - Same Same nahi\n"
-    msg += "- Trend ke Against nahi dega\n"
-    msg += "- Sirf 70%+ wala\n"
-    msg += "- MTG bhi lagayega\n\n"
-    msg += "/signal - Recommend Signal\n/autostart - Auto ON\n/balance - Balance + Winrate"
+    msg = "Bot - Pullback + Duniya ke Sare Analysis - Dono\n\nPullback bhi + Trend + RSI + MACD + Stochastic + Bollinger + Support + Fibonacci + Ichimoku + BOS/CHOCH + Order Block + FVG + Liquidity + Candle + Fake Breakout + ADX + ATR - Sab kuch\n\n/signal likho\n/autostart - Auto ON\n/balance - Winrate"
     await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Market ko Barabar Dekh Raha Hun - Pullback + Agle 3 Min ka Soch Raha Hun - Thora wait...")
-    all_pairs, now = get_all_intelligent()
+    await update.message.reply_text("Pullback + Duniya ke Sare Analysis kar raha hun - Thora wait...")
+    all_pairs, now = get_all_both()
     if not all_pairs:
-        await update.message.reply_text("Abhi Pullback ke saath 70%+ wala koi Signal nahi\nMarket abhi Pullback me hai - Thora wait karo - Phir /signal likhna\nBot apne se bhej dega jab Pullback ho jayega")
+        await update.message.reply_text("Abhi Pullback + Sare Analysis ke saath 70%+ wala koi Signal nahi\nMarket Pullback me hai - Thora wait karo")
         return
     best = all_pairs[0]
     emoji = "🟢" if "BUY" in best["sig"] else "🔴"
     button = "GREEN - UPAR wala Button" if "BUY" in best["sig"] else "RED - NEECHE wala Button"
     amount = get_mtg_amount()
-    mtg_text = f"Normal - {amount}$" if mtg_level == 0 else f"MTG {mtg_level} - {amount}$ - Pichli Lose thi"
-    msg = f"⭐ RECOMMEND - Intelligent + Pullback Wala\n\n"
-    msg += f"Pair: {best['pair']}\n"
-    msg += f"{emoji} {best['sig']} - {best['acc']}% Accuracy\n"
-    msg += f"Trend: {best['trend']}\n"
-    msg += f"Abhi Price: {best['price']:.5f}\n"
-    msg += f"Support: {best['support']:.5f} | Resistance: {best['resistance']:.5f}\n\n"
-    msg += f"INTELLIGENT REASON:\n{best['wait_reason']}\n\n"
-    msg += f"CANDLE: {best['candle_tf']} Candle par lo\n\n"
-    msg += f"STEP 1 - Kab ENTER Hona Hai?\n"
-    msg += f"Entry: {best['entry_str']} - {best['wait_sec']} Sec baad\n"
-    msg += f"Entry Price: {best['entry_price']:.5f} par - Is Price par aaye to lo\n"
-    msg += f"Is {best['candle_tf']} Candle ke START par lo\n\n"
-    msg += f"STEP 2 - Kya Dabao?\n{button} dabao\n\n"
-    msg += f"STEP 3 - Kab NIKALNA Hai?\n"
-    msg += f"Exit: {best['expiry_str']} - {best['expiry_min']} Min baad\n"
-    msg += f"Target 3 Min me: {best['target_3min']:.5f} tak jayegi\n\n"
-    msg += f"MTG: {mtg_text}\n"
-    msg += f"Balance: {balance:.2f}$ | Winrate: {get_winrate()}% | Trades: {total_trades} Win: {total_wins} Lose: {total_losses}"
+    mtg_text = f"Normal - {amount}$" if mtg_level == 0 else f"MTG {mtg_level} - {amount}$"
+    msg = f"⭐ RECOMMEND - Pullback + Sare Analysis Wala\n\n"
+    msg += f"Pair: {best['pair']}\n{emoji} {best['sig']} - {best['acc']}% Accuracy\nTrend: {best['trend']}\nAbhi Price: {best['price']:.5f}\nSupport: {best['support']:.5f} | Resistance: {best['resistance']:.5f}\n\n"
+    msg += f"PULLBACK REASON:\n{best['wait_reason']}\n\n"
+    msg += f"DUNIYA KE SARE ANALYSIS:\n"
+    for d in best["details"][:8]:
+        msg += f"• {d}\n"
+    msg += f"\nCANDLE: {best['candle_tf']} Candle par lo\n\n"
+    msg += f"STEP 1 - ENTER: {best['entry_str']} - {best['wait_sec']} Sec baad\nEntry Price: {best['entry_price']:.5f} par - Is Price par aaye to lo\n"
+    msg += f"STEP 2 - DABAO: {button}\n"
+    msg += f"STEP 3 - EXIT: {best['expiry_str']} - {best['expiry_min']} Min baad - Target: {best['target_3min']:.5f}\n\n"
+    msg += f"MTG: {mtg_text}\nBalance: {balance:.2f}$ | Winrate: {get_winrate()}% | Trades: {total_trades} Win: {total_wins} Lose: {total_losses}"
     await update.message.reply_text(msg)
-    # Baaki wale - Chhota
-    if len(all_pairs) > 1:
-        msg2 = "Baaki Pullback wale:\n\n"
-        for r in all_pairs[1:3]:
-            emoji2 = "🟢" if "BUY" in r["sig"] else "🔴"
-            msg2 += f"{r['pair']} - {emoji2} {r['sig']} - {r['acc']}% - Entry Price: {r['entry_price']:.5f} - Entry: {r['entry_str']} - Exit: {r['expiry_str']} - {r['wait_reason'][:60]}...\n\n"
-        await update.message.reply_text(msg2)
 
 async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading_on
     auto_trading_on = True
-    await update.message.reply_text(f"✅ AUTO + INTELLIGENT + PULLBACK ON\n\nAb Bot apne se:\n- Pullback ka wait karega\n- Agle 3 Min ka sochega\n- Har bar naya Signal dega\n- Sirf Recommend par Trade lega\n- MTG bhi lagayega\n\nBalance: {balance:.2f}$")
-
-async def autostop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global auto_trading_on
-    auto_trading_on = False
-    await update.message.reply_text(f"🛑 AUTO OFF\nBalance: {balance:.2f}$ Winrate: {get_winrate()}%")
+    await update.message.reply_text(f"✅ AUTO + PULLBACK + SARE ANALYSIS ON\nBalance: {balance:.2f}$ - Bot apne se Signal bhejega")
 
 async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    msg = f"Balance + Winrate + MTG\n\nStart: {START_BALANCE}$\nAbhi: {balance:.2f}$\nProfit: {balance - START_BALANCE:.2f}$\n\nTrades: {total_trades} Win: {total_wins} ✅ Lose: {total_losses} ❌ Winrate: {get_winrate()}%\nMTG Level: {mtg_level} - Agli Amount: {get_mtg_amount()}$"
+    msg = f"Balance: {balance:.2f}$\nTrades: {total_trades} Win: {total_wins} Lose: {total_losses} Winrate: {get_winrate()}%\nMTG Level: {mtg_level} - Agli: {get_mtg_amount()}$"
     await update.message.reply_text(msg)
 
 async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -320,13 +451,12 @@ async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 if __name__ == '__main__':
     keep_alive()
-    print("Bot Started - Intelligent Pullback")
+    print("Bot Started - Pullback + Sare Analysis")
     application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
     application.add_handler(CommandHandler("start", start))
     application.add_handler(CommandHandler("signal", signal_cmd))
     application.add_handler(CommandHandler("allsignal", signal_cmd))
     application.add_handler(CommandHandler("autostart", autostart_cmd))
-    application.add_handler(CommandHandler("autostop", autostop_cmd))
     application.add_handler(CommandHandler("balance", balance_cmd))
     application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
     application.run_polling(drop_pending_updates=True)
