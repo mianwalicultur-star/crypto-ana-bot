@@ -1,19 +1,36 @@
 import os
+import logging
 import requests
-import time
+import threading
+from flask import Flask
+from telegram import Update
+from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
+# Logging
+logging.basicConfig(format='%(asctime)s - %(name)s - %(levelname)s - %(message)s', level=logging.INFO)
+
+# Tokens - Render Environment se
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OT_API_KEY = os.getenv("OTCHARTS_API_KEY")
 
 BASE_URL = "https://api.otcharts.com/v1"
-TG_URL = f"https://api.telegram.org/bot{TELEGRAM_TOKEN}"
 
-def send_msg(chat_id, text):
-    try:
-        requests.post(f"{TG_URL}/sendMessage", json={"chat_id": chat_id, "text": text, "parse_mode": "Markdown"}, timeout=15)
-    except:
-        pass
+# Flask - Render ko zinda rakhne ke liye
+app = Flask(__name__)
 
+@app.route('/')
+def home():
+    return "Bot is Running!"
+
+def run_flask():
+    port = int(os.environ.get("PORT", 10000))
+    app.run(host="0.0.0.0", port=port)
+
+def keep_alive():
+    t = threading.Thread(target=run_flask)
+    t.start()
+
+# ---- OTCharts Functions ----
 def get_live_price(broker, pair):
     try:
         url = f"{BASE_URL}/price"
@@ -62,22 +79,22 @@ def check_signal(candles):
         return "SELL 🔴", rsi
     return None, rsi
 
-def handle(chat_id, text):
-    text = text.strip()
-    upper = text.upper()
+# ---- Commands ----
+async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = "👋 **OTC Signal Bot تیار ہے!**\n\n"
+    msg += "📊 پرائس کے لیے:\n`/price EURUSD_OTC`\n\n"
+    msg += "📈 سگنل کے لیے:\n`/signal EURUSD_OTC`\n\n"
+    msg += "📋 لسٹ کے لیے:\n`/otc`\n\n"
+    msg += "آپ صرف `EURUSD_OTC` بھی لکھ سکتے ہو۔"
+    await update.message.reply_text(msg, parse_mode="Markdown")
 
-    if text in ["/start", "/help"]:
-        msg = "👋 OTC Signal Bot تیار ہے!\n\n📊 پرائس کے لیے:\n/price EURUSD_OTC\n\n📈 سگنل کے لیے:\n/signal EURUSD_OTC\n\n📋 لسٹ کے لیے:\n/otc\n\nآپ صرف EURUSD_OTC بھی لکھ سکتے ہو۔"
-        send_msg(chat_id, msg)
-        return
+async def otc_list(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = "📋 **OTC Pairs - Quotex:**\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nUSDCAD_OTC\nEURGBP_OTC\nGBPJPY_OTC\n\nاستعمال:\n`/price EURUSD_OTC`\n`/signal EURUSD_OTC`"
+    await update.message.reply_text(msg, parse_mode="Markdown")
 
-    if text == "/otc":
-        msg = "📋 OTC Pairs - Quotex:\n\nEURUSD_OTC\nGBPUSD_OTC\nUSDJPY_OTC\nAUDUSD_OTC\nUSDCAD_OTC\nEURGBP_OTC\nGBPJPY_OTC\n\nاستعمال:\n/price EURUSD_OTC\n/signal EURUSD_OTC"
-        send_msg(chat_id, msg)
-        return
-
-    if text.startswith("/price"):
-        parts = text.split()
+async def price_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        parts = update.message.text.split()
         broker = "quotex"
         pair = "EURUSD_OTC"
         if len(parts) >= 2 and "_OTC" in parts[1].upper():
@@ -85,19 +102,21 @@ def handle(chat_id, text):
         elif len(parts) >= 3:
             broker = parts[1].lower()
             pair = parts[2].upper()
-        send_msg(chat_id, f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
+        await update.message.reply_text(f"🔍 {pair} کا لائیو پرائس لے رہا ہوں...")
         data = get_live_price(broker, pair)
         price = data.get("price") or data.get("close") or data.get("last")
         payout = data.get("payout", "N/A")
         if price:
-            msg = f"📊 {pair}\n\n💰 Live Price: {price}\n🏦 Broker: {broker}\n💵 Payout: {payout}%\n🕐 Source: OTCharts Live"
-            send_msg(chat_id, msg)
+            msg = f"📊 **{pair}**\n\n💰 **Live Price:** `{price}`\n🏦 **Broker:** {broker}\n💵 **Payout:** {payout}%\n🕐 **Source:** OTCharts Live"
+            await update.message.reply_text(msg, parse_mode="Markdown")
         else:
-            send_msg(chat_id, f"❌ {pair} نہیں ملا۔ ایسے لکھو: /price EURUSD_OTC")
-        return
+            await update.message.reply_text(f"❌ {pair} نہیں ملا۔ ایسے لکھو: /price EURUSD_OTC")
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
 
-    if text.startswith("/signal"):
-        parts = text.split()
+async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        parts = update.message.text.split()
         broker = "quotex"
         pair = "EURUSD_OTC"
         if len(parts) >= 2 and "_OTC" in parts[1].upper():
@@ -105,53 +124,41 @@ def handle(chat_id, text):
         elif len(parts) >= 3:
             broker = parts[1].lower()
             pair = parts[2].upper()
-        send_msg(chat_id, f"🔍 {broker} - {pair} کا 5 منٹ والا سگنل چیک ہو رہا ہے...")
+        await update.message.reply_text(f"🔍 {broker} - {pair} کا 5 منٹ والا سگنل چیک ہو رہا ہے...")
         candles = get_candles(broker, pair, "5m", 100)
         sig, rsi = check_signal(candles)
         pdata = get_live_price(broker, pair)
         price = pdata.get("price") or pdata.get("close") or "N/A"
         if sig:
-            msg = f"📊 {pair}\n\n💰 Price: {price}\n⏰ Time: 5 Minute\n📈 Signal: {sig}\n📊 RSI: {rsi:.1f}\n🏦 Broker: {broker}"
-            send_msg(chat_id, msg)
+            msg = f"📊 **{pair}**\n\n💰 **Price:** `{price}`\n⏰ **Time:** 5 Minute\n📈 **Signal:** **{sig}**\n📊 **RSI:** {rsi:.1f}\n🏦 **Broker:** {broker}"
+            await update.message.reply_text(msg, parse_mode="Markdown")
         else:
-            msg = f"⏳ {pair}\n\n💰 Price: {price}\n📊 RSI: {rsi:.1f}\n❌ ابھی کوئی سگنل نہیں ہے۔"
-            send_msg(chat_id, msg)
-        return
+            msg = f"⏳ **{pair}**\n\n💰 Price: `{price}`\n📊 RSI: {rsi:.1f}\n❌ ابھی کوئی سگنل نہیں ہے۔"
+            await update.message.reply_text(msg, parse_mode="Markdown")
+    except Exception as e:
+        await update.message.reply_text(f"Error: {e}")
 
-    if upper.endswith("_OTC"):
-        pair = upper
+async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    try:
+        pair = update.message.text.strip().upper()
+        if not pair.endswith("_OTC"):
+            return
         data = get_live_price("quotex", pair)
         price = data.get("price") or data.get("close")
         if price:
-            send_msg(chat_id, f"📊 {pair}\n💰 Live Price: {price}\n🏦 Broker: Quotex OTC\n\nسگنل کے لیے لکھو: /signal {pair}")
-        return
+            await update.message.reply_text(f"📊 **{pair}**\n💰 Live Price: `{price}`\n🏦 Broker: Quotex OTC\n\nسگنل کے لیے لکھو: `/signal {pair}`", parse_mode="Markdown")
+    except:
+        pass
 
-print("Bot Started...")
-# پرانا webhook صاف کرو
-try:
-    requests.get(f"{TG_URL}/deleteWebhook?drop_pending_updates=true", timeout=10)
-except:
-    pass
-
-offset = None
-while True:
-    try:
-        params = {"timeout": 30}
-        if offset:
-            params["offset"] = offset
-        r = requests.get(f"{TG_URL}/getUpdates", params=params, timeout=35)
-        data = r.json()
-        if data.get("ok"):
-            for upd in data.get("result", []):
-                offset = upd["update_id"] + 1
-                msg = upd.get("message", {})
-                chat_id = msg.get("chat", {}).get("id")
-                text = msg.get("text", "")
-                if chat_id and text:
-                    handle(chat_id, text)
-        else:
-            print("Telegram Error:", data)
-            time.sleep(5)
-    except Exception as e:
-        print("Error:", e)
-        time.sleep(5)
+# ---- Main ----
+if __name__ == '__main__':
+    keep_alive()
+    print("Bot Started...")
+    application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+    application.add_handler(CommandHandler("start", start))
+    application.add_handler(CommandHandler("help", start))
+    application.add_handler(CommandHandler("otc", otc_list))
+    application.add_handler(CommandHandler("price", price_cmd))
+    application.add_handler(CommandHandler("signal", signal_cmd))
+    application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
+    application.run_polling()
