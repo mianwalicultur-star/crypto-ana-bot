@@ -11,7 +11,7 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s', level=logging.INFO)
-print("=== BOT START - DIRECT SIGNAL - OTCHARTS ONLY ===")
+print("=== BOT START - DIRECT SIGNAL - OTCHARTS ONLY - KEY FIX ===")
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OTCHARTS_KEY = os.getenv("OTCHARTS_API_KEY", "")
@@ -69,45 +69,57 @@ def start_auto_refresher():
     t = threading.Thread(target=auto_refresher_loop, daemon=True)
     t.start()
 
-# --- OTCHARTS ONLY - YAHOO BAND ---
+# --- OTCHARTS ONLY - KEY FIX - DONO HEADER + DONO URL ---
 def otcharts_fetch_all_candles():
     global quotex_candles, quotex_prices
     if not OTCHARTS_KEY:
         print("OTCHARTS_API_KEY nahi hai")
         return False
-    headers = {"Authorization": "Bearer " + OTCHARTS_KEY}
+    print("Key mili hai, length: " + str(len(OTCHARTS_KEY)) + " - start: " + OTCHARTS_KEY[:10]))
+    headers_list = [
+        {"Authorization": "Bearer " + OTCHARTS_KEY},
+        {"X-API-Key": OTCHARTS_KEY},
+        {"Authorization": OTCHARTS_KEY}
+    ]
     ok = False
     for pair in PAIRS:
-        try:
-            symbol = pair.lower()
-            url = "https://otcharts.com/v1/candles?venue=quotex&symbol=" + symbol + "&tf=60&limit=100"
-            r = requests.get(url, headers=headers, timeout=15)
-            if r.status_code != 200:
-                print(pair + " Fail: " + str(r.status_code))
+        done = False
+        for headers in headers_list:
+            if done:
+                break
+            try:
+                symbol = pair.lower()
+                for base in ["https://otcharts.com", "https://api.otcharts.com"]:
+                    url = base + "/v1/candles?venue=quotex&symbol=" + symbol + "&tf=60&limit=100"
+                    r = requests.get(url, headers=headers, timeout=15)
+                    print(pair + " Try " + base + " Status: " + str(r.status_code) + " Body: " + r.text[:200])
+                    if r.status_code != 200:
+                        continue
+                    data = r.json()
+                    candles = data.get("bars", data.get("candles", data.get("data", [])))
+                    new_list = []
+                    for c in candles:
+                        try:
+                            if isinstance(c, list):
+                                new_list.append({"open": float(c[1]), "high": float(c[2]), "low": float(c[3]), "close": float(c[4])})
+                            elif isinstance(c, dict):
+                                o = c.get("open", c.get("o", 0))
+                                h = c.get("high", c.get("h", 0))
+                                l = c.get("low", c.get("l", 0))
+                                cl = c.get("close", c.get("c", 0))
+                                new_list.append({"open": float(o), "high": float(h), "low": float(l), "close": float(cl)})
+                        except:
+                            continue
+                    if len(new_list) > 10:
+                        quotex_candles[pair] = new_list
+                        quotex_prices[pair] = new_list[-1]["close"]
+                        ok = True
+                        done = True
+                        print(pair + " OK - " + str(len(new_list)) + " candles")
+                        break
+            except Exception as e:
+                print(pair + " Error: " + str(e))
                 continue
-            data = r.json()
-            candles = data.get("bars", data.get("candles", data.get("data", [])))
-            new_list = []
-            for c in candles:
-                try:
-                    if isinstance(c, list):
-                        new_list.append({"open": float(c[1]), "high": float(c[2]), "low": float(c[3]), "close": float(c[4])})
-                    elif isinstance(c, dict):
-                        o = c.get("open", c.get("o", 0))
-                        h = c.get("high", c.get("h", 0))
-                        l = c.get("low", c.get("l", 0))
-                        cl = c.get("close", c.get("c", 0))
-                        new_list.append({"open": float(o), "high": float(h), "low": float(l), "close": float(cl)})
-                except:
-                    continue
-            if len(new_list) > 10:
-                quotex_candles[pair] = new_list
-                quotex_prices[pair] = new_list[-1]["close"]
-                ok = True
-                print(pair + " OK - " + str(len(new_list)) + " candles")
-        except Exception as e:
-            print(pair + " Error: " + str(e))
-            continue
     return ok
 
 def get_candles(pair, limit=100):
@@ -273,10 +285,9 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not OTCHARTS_KEY:
         await update.message.reply_text("OTCHARTS_API_KEY nahi hai - Render me dalo")
         return
-    # Click karte hi seedha price lega - Yahoo nahi, OTCharts se
     ok = otcharts_fetch_all_candles()
     if not ok:
-        await update.message.reply_text("Price nahi aaya - OTCharts Key check karo - Logs me Fail dekho")
+        await update.message.reply_text("Price nahi aaya - OTCharts Key check karo - Logs me Status dekho")
         return
     all_80 = get_all_with_min(80)
     if not all_80:
