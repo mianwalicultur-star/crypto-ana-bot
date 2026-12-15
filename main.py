@@ -75,7 +75,7 @@ def otcharts_fetch_all_candles():
     if not OTCHARTS_KEY:
         print("OTCHARTS_API_KEY nahi hai")
         return False
-    print("Key mili hai, length: " + str(len(OTCHARTS_KEY)) + " - start: " + OTCHARTS_KEY[:10]))
+    print("Key mili hai, length: " + str(len(OTCHARTS_KEY) + " - start: " + OTCHARTS_KEY[:10]))
     headers_list = [
         {"Authorization": "Bearer " + OTCHARTS_KEY},
         {"X-API-Key": OTCHARTS_KEY},
