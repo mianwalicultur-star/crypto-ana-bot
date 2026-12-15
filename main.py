@@ -11,13 +11,13 @@ from telegram import Update
 from telegram.ext import ApplicationBuilder, CommandHandler, MessageHandler, ContextTypes, filters
 
 logging.basicConfig(format='%(asctime)s - %(levelname)s - %(message)s', level=logging.INFO)
-print("=== BOT START - QUOTEX ONLY - RESTRICTED ===")
+print("=== BOT START - OTCHARTS FREE - NO QUOTEX LOGIN ===")
 
 TELEGRAM_TOKEN = os.getenv("API_BOT")
-QUOTEX_EMAIL = os.getenv("QUOTEX_EMAIL", "")
-QUOTEX_PASSWORD = os.getenv("QUOTEX_PASSWORD", "")
+OTCHARTS_KEY = os.getenv("OTCHARTS_API_KEY", "")
 
-PAIRS = ["AUDUSD_OTC", "GBPUSD_OTC", "EURUSD_OTC", "USDJPY_OTC", "USDCAD_OTC", "EURGBP_OTC", "GBPJPY_OTC", "EURJPY_OTC", "AUDJPY_OTC", "NZDUSD_OTC", "USDCHF_OTC", "BTCUSD_OTC"]
+# FREE me sirf 5 pairs - 12 lagaye to quota khatam ho jayega
+PAIRS = ["EURUSD_OTC", "GBPUSD_OTC", "AUDUSD_OTC", "USDJPY_OTC", "EURJPY_OTC"]
 
 START_BALANCE = 10000.0
 balance = START_BALANCE
@@ -31,15 +31,14 @@ open_trades = []
 signal_account = []
 signal_id_counter = 0
 
-quotex_client = None
-quotex_connected = False
+quotex_connected = True
 quotex_candles = {p: [] for p in PAIRS}
 quotex_prices = {}
 
 app = Flask(__name__)
 @app.route('/')
 def home():
-    return f"Bot - QUOTEX ONLY - Connected: {quotex_connected} - Balance: {balance}"
+    return f"Bot - OTCHARTS FREE - Balance: {balance} - Pairs: {len(quotex_candles)}"
 @app.route('/ping')
 def ping():
     return "OK"
@@ -71,107 +70,66 @@ def start_auto_refresher():
     t = threading.Thread(target=auto_refresher_loop, daemon=True)
     t.start()
 
-# --- QUOTEX ONLY - Direct - Bina quotexapi ke ---
-try:
-    import websocket
-    print("websocket mil gaya ✅")
-except:
-    websocket = None
-    print("websocket nahi mila")
-
-def quotex_login():
-    global quotex_client, quotex_connected
-    try:
-        print(f"Quotex Login - Email: {QUOTEX_EMAIL}")
-        if not QUOTEX_EMAIL or not QUOTEX_PASSWORD:
-            print("QUOTEX_EMAIL / PASSWORD nahi hai - Render me dalo")
-            quotex_connected = False
-            return False
-        login_url = "https://auth.qxbroker.com/api/v1/login"
-        payload = {"email": QUOTEX_EMAIL, "password": QUOTEX_PASSWORD}
-        r = requests.post(login_url, json=payload, timeout=15, headers={"User-Agent": "Mozilla/5.0"})
-        print(f"Quotex Login Status: {r.status_code}")
-        if r.status_code != 200:
-            print("Quotex Login Fail - Email / Password galat hai")
-            quotex_connected = False
-            return False
-        data = r.json()
-        token = data.get("token", data.get("data", {}).get("token", ""))
-        if not token:
-            print("Token nahi mila")
-            quotex_connected = False
-            return False
-        print("Quotex Login ho gaya ✅ - Demo Only")
-        quotex_client = {"token": token, "email": QUOTEX_EMAIL}
-        quotex_connected = True
-        return True
-    except Exception as e:
-        print(f"Quotex Login Error: {e}")
-        traceback.print_exc()
-        quotex_connected = False
-        return False
-
-def quotex_fetch_all_candles():
+# --- OTCHARTS FREE - NO QUOTEX LOGIN - NO YAHOO ---
+def otcharts_fetch_all_candles():
     global quotex_candles, quotex_prices
-    if not quotex_connected or quotex_client is None:
+    if not OTCHARTS_KEY:
+        print("OTCHARTS_API_KEY nahi hai - Render me dalo")
         return
-    try:
-        token = quotex_client.get("token", "")
-        headers = {"Authorization": f"Bearer {token}", "User-Agent": "Mozilla/5.0"}
-        for pair in PAIRS:
-            try:
-                url = f"https://api.qxbroker.com/api/v1/candles?pair={pair}&timeframe=60&count=100"
-                r = requests.get(url, headers=headers, timeout=10)
-                if r.status_code != 200:
-                    continue
-                data = r.json()
-                candles = data.get("candles", data.get("data", []))
-                if candles and len(candles) > 10:
-                    new_list = []
-                    for c in candles:
+    headers = {"Authorization": f"Bearer {OTCHARTS_KEY}"}
+    for pair in PAIRS:
+        try:
+            symbol = pair.lower()  # EURUSD_OTC -> eurusd_otc
+            url = f"https://otcharts.com/v1/candles?venue=quotex&symbol={symbol}&tf=60&limit=100"
+            r = requests.get(url, headers=headers, timeout=15)
+            if r.status_code != 200:
+                print(f"{pair} Fail: {r.status_code} - {r.text[:200]}")
+                continue
+            data = r.json()
+            # OTCharts kabhi bars deta hai, kabhi candles
+            candles = data.get("bars", data.get("candles", data.get("data", [])))
+            new_list = []
+            for c in candles:
+                try:
+                    if isinstance(c, list):
+                        # [time, open, high, low, close]
+                        new_list.append({"open": float(c[1]), "high": float(c[2]), "low": float(c[3]), "close": float(c[4])})
+                    elif isinstance(c, dict):
                         o = c.get("open", c.get("o", 0))
                         h = c.get("high", c.get("h", 0))
                         l = c.get("low", c.get("l", 0))
                         cl = c.get("close", c.get("c", 0))
-                        try:
-                            new_list.append({"open": float(o), "high": float(h), "low": float(l), "close": float(cl)})
-                        except:
-                            continue
-                    if len(new_list) > 10:
-                        quotex_candles[pair] = new_list
-                        quotex_prices[pair] = new_list[-1]["close"]
-            except:
-                continue
-        print(f"Quotex se Price aa gaya - {datetime.now()}")
-    except Exception as e:
-        print(f"Quotex Fetch Error: {e}")
+                        new_list.append({"open": float(o), "high": float(h), "low": float(l), "close": float(cl)})
+                except:
+                    continue
+            if len(new_list) > 10:
+                quotex_candles[pair] = new_list
+                quotex_prices[pair] = new_list[-1]["close"]
+                print(f"{pair} OK - {len(new_list)} candles - Price: {new_list[-1]['close']}")
+        except Exception as e:
+            print(f"{pair} Error: {e}")
+            continue
+    print(f"OTCharts se Price aa gaya - {datetime.now()}")
 
-def quotex_ws_loop():
-    global quotex_connected
+def otcharts_ws_loop():
     while True:
         try:
-            if not quotex_connected:
-                ok = quotex_login()
-                if not ok:
-                    print("Quotex Login nahi hua - 30 Sec baad phir try - Yahoo se NAHI lunga")
-                    time.sleep(30)
-                    continue
-            quotex_fetch_all_candles()
-            time.sleep(15)
+            otcharts_fetch_all_candles()
+            # Free quota bachane ke liye 60 sec - 15 sec mat karo warna khatam ho jayega
+            time.sleep(60)
         except Exception as e:
-            print(f"Quotex WS Error: {e}")
-            quotex_connected = False
-            time.sleep(10)
+            print(f"OTCharts Loop Error: {e}")
+            time.sleep(30)
 
-def start_quotex_ws():
-    t = threading.Thread(target=quotex_ws_loop, daemon=True)
+def start_otcharts_ws():
+    t = threading.Thread(target=otcharts_ws_loop, daemon=True)
     t.start()
 
 def get_candles(pair, limit=100):
     if pair in quotex_candles and len(quotex_candles[pair]) >= 10:
         return quotex_candles[pair][-limit:]
     else:
-        print(f"{pair} - Quotex se Price nahi aaya - Yahoo se NAHI lunga")
+        print(f"{pair} - OTCharts se Price nahi aaya")
         return []
 
 def ema(prices, period):
@@ -308,18 +266,18 @@ def analyze_pair(pair, min_acc):
                 pullback_needed = True
                 entry_price = resistance
                 entry_in_min = 2 if dist < 5 else 3
-                wait_reason = f"Pullback - Upar {resistance:.5f} tak jayegi - Wahan se SELL - Quotex se"
+                wait_reason = f"Pullback - Upar {resistance:.5f} tak jayegi - Wahan se SELL - OTCharts se"
             else:
-                wait_reason = f"Pullback ho gaya - Abhi SELL - Quotex se"
+                wait_reason = f"Pullback ho gaya - Abhi SELL - OTCharts se"
         else:
             dist = (price - support) / price * 10000
             if dist > 2:
                 pullback_needed = True
                 entry_price = support
                 entry_in_min = 2 if dist < 5 else 3
-                wait_reason = f"Pullback - Neeche {support:.5f} tak girayegi - Wahan se BUY - Quotex se"
+                wait_reason = f"Pullback - Neeche {support:.5f} tak girayegi - Wahan se BUY - OTCharts se"
             else:
-                wait_reason = f"Pullback ho gaya - Abhi BUY - Quotex se"
+                wait_reason = f"Pullback ho gaya - Abhi BUY - OTCharts se"
         if acc >= 88:
             candle_tf, expiry_min = "M1", 1
         elif acc >= 82:
@@ -395,7 +353,7 @@ async def signal_sync_loop(app):
                         sig["profit"] = -sig["amount"]
                     sig["exit_price"] = exit_price
                     open_trades.remove(sig)
-                    msg = f"🔄 SIGNAL SYNC - Quotex se\nSignal #{sig['id']} - {sig['pair']} {sig['sig']} - {sig['acc']}%\nAbhi Price: {sig['abhi_price']:.5f}\nEntry: {sig['entry_price']:.5f}\nExit: {exit_price:.5f}\nResult: {sig['result']} Profit: {sig['profit']:.2f}$\nBalance: {balance:.2f}$"
+                    msg = f"🔄 SIGNAL SYNC - OTCharts se\nSignal #{sig['id']} - {sig['pair']} {sig['sig']} - {sig['acc']}%\nAbhi Price: {sig['abhi_price']:.5f}\nEntry: {sig['entry_price']:.5f}\nExit: {exit_price:.5f}\nResult: {sig['result']} Profit: {sig['profit']:.2f}$\nBalance: {balance:.2f}$"
                     if sig["chat_id"]:
                         await app.bot.send_message(chat_id=sig["chat_id"], text=msg)
             await asyncio.sleep(10)
@@ -413,7 +371,7 @@ async def auto_trade_loop(app):
                     continue
                 all_80 = get_all_with_min(80)
                 if all_80:
-                    msg = f"🤖 AUTO TRADE - QUOTEX ONLY - {len(all_80)} SIGNAL - NO MTG\n\n"
+                    msg = f"🤖 AUTO TRADE - OTCHARTS FREE - {len(all_80)} SIGNAL - NO MTG\n\n"
                     for best in all_80:
                         if any(t["pair"] == best["pair"] for t in open_trades):
                             continue
@@ -433,16 +391,16 @@ async def auto_trade_loop(app):
             await asyncio.sleep(30)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Bot - QUOTEX ONLY\n/signal - Signal lo\n/autostart - Auto ON\n/account - Account\n/balance - Balance")
+    await update.message.reply_text("Bot - OTCHARTS FREE - NO QUOTEX LOGIN\n/signal - Signal lo\n/autostart - Auto ON\n/account - Account\n/balance - Balance")
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    if not QUOTEX_EMAIL or not QUOTEX_PASSWORD:
-        await update.message.reply_text("⚠️ QUOTEX_EMAIL / PASSWORD nahi hai - Render me dalo - Yahoo se nahi lunga")
+    if not OTCHARTS_KEY:
+        await update.message.reply_text("⚠️ OTCHARTS_API_KEY nahi hai - Render me dalo - otcharts.com se free key lo")
         return
-    if not quotex_connected and len(quotex_candles.get(PAIRS[0], [])) < 10:
-        await update.message.reply_text("Quotex se Price aa raha hai - 15 Sec wait karo - Yahoo se nahi lunga\n15 Sec baad phir /signal likhna")
+    if len(quotex_candles.get(PAIRS[0], [])) < 10:
+        await update.message.reply_text("OTCharts se Price aa raha hai - 60 Sec wait karo\n60 Sec baad phir /signal likhna")
         return
-    await update.message.reply_text("Quotex Demo se Price le raha hun...")
+    await update.message.reply_text("OTCharts Free se Price le raha hun...")
     try:
         all_80 = get_all_with_min(80)
         is_recommend = True
@@ -450,10 +408,10 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             all_80 = get_all_with_min(65)
             is_recommend = False
         if not all_80:
-            await update.message.reply_text("Quotex se abhi koi Signal nahi - Yahoo se nahi lunga - 3-4 Min baad phir try karo")
+            await update.message.reply_text("OTCharts se abhi koi Signal nahi - 3-4 Min baad phir try karo")
             return
         now = datetime.now(timezone.utc) + timedelta(hours=5)
-        head = "⭐ RECOMMEND - QUOTEX ONLY - 80%+" if is_recommend else "⚠️ BEST AVAILABLE - QUOTEX ONLY"
+        head = "⭐ RECOMMEND - OTCHARTS FREE - 80%+" if is_recommend else "⚠️ BEST AVAILABLE - OTCHARTS FREE"
         msg = f"{head} - {len(all_80)} SIGNAL\n\n"
         for best in all_80[:3]:
             entry_dt, expiry_dt = make_entry_expiry(best, now)
@@ -461,7 +419,7 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             emoji = "🟢" if "BUY" in best["sig"] else "🔴"
             button = "GREEN - UPAR" if "BUY" in best["sig"] else "RED - NEECHE"
             wait_sec = int((entry_dt - now).total_seconds())
-            msg += f"Signal #{sig['id']} - {best['pair']} {emoji} {best['sig']} - {best['acc']}%\nAbhi Price: {best['price']:.5f} - Quotex se\nEntry Price: {best['entry_price']:.5f}\nEntry Time: {entry_dt.strftime('%I:%M:%S %p')} - {wait_sec} Sec baad\nExpiry: {expiry_dt.strftime('%I:%M:%S %p')} - {best['expiry_min']} Min baad\nDabao: {button}\n{best['wait_reason']}\n\n"
+            msg += f"Signal #{sig['id']} - {best['pair']} {emoji} {best['sig']} - {best['acc']}%\nAbhi Price: {best['price']:.5f} - OTCharts se\nEntry Price: {best['entry_price']:.5f}\nEntry Time: {entry_dt.strftime('%I:%M:%S %p')} - {wait_sec} Sec baad\nExpiry: {expiry_dt.strftime('%I:%M:%S %p')} - {best['expiry_min']} Min baad\nDabao: {button}\n{best['wait_reason']}\n\n"
         await update.message.reply_text(msg)
     except Exception as e:
         print(f"Signal Error: {e}")
@@ -471,7 +429,7 @@ async def account_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not signal_account:
         await update.message.reply_text("Abhi koi Signal Account me nahi - /signal likho")
         return
-    msg = f"📒 SIGNAL ACCOUNT - QUOTEX ONLY\nBalance: {balance:.2f}$ Total: {len(signal_account)} Win: {total_wins} Lose: {total_losses}\n\n"
+    msg = f"📒 SIGNAL ACCOUNT - OTCHARTS FREE\nBalance: {balance:.2f}$ Total: {len(signal_account)} Win: {total_wins} Lose: {total_losses}\n\n"
     for s in signal_account[-5:]:
         msg += f"#{s['id']} {s['pair']} {s['sig']} - {s['acc']}% - {s['status']} - Profit: {s['profit']:.2f}$\n"
     await update.message.reply_text(msg)
@@ -480,48 +438,4 @@ async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading_on, AUTO_CHAT_ID
     auto_trading_on = True
     AUTO_CHAT_ID = update.effective_chat.id
-    await update.message.reply_text(f"✅ AUTO ON - QUOTEX ONLY - NO MTG - Fix {BASE_AMOUNT}$\nBalance: {balance:.2f}$")
-    if not hasattr(context.application, 'auto_started'):
-        context.application.auto_started = True
-        asyncio.create_task(auto_trade_loop(context.application))
-        asyncio.create_task(signal_sync_loop(context.application))
-
-async def autostop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    global auto_trading_on
-    auto_trading_on = False
-    await update.message.reply_text(f"🛑 AUTO OFF - Balance: {balance:.2f}$")
-
-async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text(f"Balance: {balance:.2f}$\nSource: QUOTEX ONLY - Yahoo BAND\nTotal: {len(signal_account)} Win: {total_wins} Lose: {total_losses}\nHar Trade: {BASE_AMOUNT}$ - NO MTG")
-
-async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    text = update.message.text.strip().upper()
-    if text in ["SIGNAL", "SIGNALS", "ALLSIGNAL"] or text.endswith("_OTC"):
-        await signal_cmd(update, context)
-        return
-
-if __name__ == '__main__':
-    try:
-        keep_alive()
-        start_auto_refresher()
-        start_quotex_ws()
-        print("Bot Started - QUOTEX ONLY")
-        if not TELEGRAM_TOKEN:
-            print("API_BOT nahi hai - Flask zinda rahega")
-            while True:
-                time.sleep(60)
-        application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
-        application.add_handler(CommandHandler("start", start))
-        application.add_handler(CommandHandler("signal", signal_cmd))
-        application.add_handler(CommandHandler("allsignal", signal_cmd))
-        application.add_handler(CommandHandler("autostart", autostart_cmd))
-        application.add_handler(CommandHandler("autostop", autostop_cmd))
-        application.add_handler(CommandHandler("balance", balance_cmd))
-        application.add_handler(CommandHandler("account", account_cmd))
-        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
-        application.run_polling(drop_pending_updates=True)
-    except Exception as e:
-        print(f"MAIN ERROR: {e}")
-        traceback.print_exc()
-        while True:
-            time.sleep(60)
+    await update.message.reply_text(f"✅ AUTO ON - OTCHARTS FREE - NO MT
