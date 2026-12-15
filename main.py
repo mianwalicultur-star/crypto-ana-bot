@@ -16,7 +16,6 @@ print("=== BOT START - OTCHARTS FREE - NO QUOTEX LOGIN ===")
 TELEGRAM_TOKEN = os.getenv("API_BOT")
 OTCHARTS_KEY = os.getenv("OTCHARTS_API_KEY", "")
 
-# FREE me sirf 5 pairs - 12 lagaye to quota khatam ho jayega
 PAIRS = ["EURUSD_OTC", "GBPUSD_OTC", "AUDUSD_OTC", "USDJPY_OTC", "EURJPY_OTC"]
 
 START_BALANCE = 10000.0
@@ -36,12 +35,15 @@ quotex_candles = {p: [] for p in PAIRS}
 quotex_prices = {}
 
 app = Flask(__name__)
+
 @app.route('/')
 def home():
-    return f"Bot - OTCHARTS FREE - Balance: {balance} - Pairs: {len(quotex_candles)}"
+    return "Bot - OTCHARTS FREE - Balance: " + str(balance)
+
 @app.route('/ping')
 def ping():
     return "OK"
+
 @app.route('/refresh')
 def refresh():
     return "Refreshed"
@@ -51,7 +53,7 @@ def run_flask():
         port = int(os.environ.get("PORT", 10000))
         app.run(host="0.0.0.0", port=port)
     except Exception as e:
-        print(f"Flask Error: {e}")
+        print("Flask Error: " + str(e))
 
 def keep_alive():
     t = threading.Thread(target=run_flask, daemon=True)
@@ -70,29 +72,27 @@ def start_auto_refresher():
     t = threading.Thread(target=auto_refresher_loop, daemon=True)
     t.start()
 
-# --- OTCHARTS FREE - NO QUOTEX LOGIN - NO YAHOO ---
+# --- OTCHARTS FREE ---
 def otcharts_fetch_all_candles():
     global quotex_candles, quotex_prices
     if not OTCHARTS_KEY:
         print("OTCHARTS_API_KEY nahi hai - Render me dalo")
         return
-    headers = {"Authorization": f"Bearer {OTCHARTS_KEY}"}
+    headers = {"Authorization": "Bearer " + OTCHARTS_KEY}
     for pair in PAIRS:
         try:
-            symbol = pair.lower()  # EURUSD_OTC -> eurusd_otc
-            url = f"https://otcharts.com/v1/candles?venue=quotex&symbol={symbol}&tf=60&limit=100"
+            symbol = pair.lower()
+            url = "https://otcharts.com/v1/candles?venue=quotex&symbol=" + symbol + "&tf=60&limit=100"
             r = requests.get(url, headers=headers, timeout=15)
             if r.status_code != 200:
-                print(f"{pair} Fail: {r.status_code} - {r.text[:200]}")
+                print(pair + " Fail: " + str(r.status_code))
                 continue
             data = r.json()
-            # OTCharts kabhi bars deta hai, kabhi candles
             candles = data.get("bars", data.get("candles", data.get("data", [])))
             new_list = []
             for c in candles:
                 try:
                     if isinstance(c, list):
-                        # [time, open, high, low, close]
                         new_list.append({"open": float(c[1]), "high": float(c[2]), "low": float(c[3]), "close": float(c[4])})
                     elif isinstance(c, dict):
                         o = c.get("open", c.get("o", 0))
@@ -105,20 +105,19 @@ def otcharts_fetch_all_candles():
             if len(new_list) > 10:
                 quotex_candles[pair] = new_list
                 quotex_prices[pair] = new_list[-1]["close"]
-                print(f"{pair} OK - {len(new_list)} candles - Price: {new_list[-1]['close']}")
+                print(pair + " OK - " + str(len(new_list)) + " candles")
         except Exception as e:
-            print(f"{pair} Error: {e}")
+            print(pair + " Error: " + str(e))
             continue
-    print(f"OTCharts se Price aa gaya - {datetime.now()}")
+    print("OTCharts se Price aa gaya - " + str(datetime.now()))
 
 def otcharts_ws_loop():
     while True:
         try:
             otcharts_fetch_all_candles()
-            # Free quota bachane ke liye 60 sec - 15 sec mat karo warna khatam ho jayega
             time.sleep(60)
         except Exception as e:
-            print(f"OTCharts Loop Error: {e}")
+            print("OTCharts Loop Error: " + str(e))
             time.sleep(30)
 
 def start_otcharts_ws():
@@ -129,7 +128,7 @@ def get_candles(pair, limit=100):
     if pair in quotex_candles and len(quotex_candles[pair]) >= 10:
         return quotex_candles[pair][-limit:]
     else:
-        print(f"{pair} - OTCharts se Price nahi aaya")
+        print(pair + " - OTCharts se Price nahi aaya")
         return []
 
 def ema(prices, period):
@@ -266,18 +265,18 @@ def analyze_pair(pair, min_acc):
                 pullback_needed = True
                 entry_price = resistance
                 entry_in_min = 2 if dist < 5 else 3
-                wait_reason = f"Pullback - Upar {resistance:.5f} tak jayegi - Wahan se SELL - OTCharts se"
+                wait_reason = "Pullback - Upar tak jayegi - Wahan se SELL - OTCharts se"
             else:
-                wait_reason = f"Pullback ho gaya - Abhi SELL - OTCharts se"
+                wait_reason = "Pullback ho gaya - Abhi SELL - OTCharts se"
         else:
             dist = (price - support) / price * 10000
             if dist > 2:
                 pullback_needed = True
                 entry_price = support
                 entry_in_min = 2 if dist < 5 else 3
-                wait_reason = f"Pullback - Neeche {support:.5f} tak girayegi - Wahan se BUY - OTCharts se"
+                wait_reason = "Pullback - Neeche tak girayegi - Wahan se BUY - OTCharts se"
             else:
-                wait_reason = f"Pullback ho gaya - Abhi BUY - OTCharts se"
+                wait_reason = "Pullback ho gaya - Abhi BUY - OTCharts se"
         if acc >= 88:
             candle_tf, expiry_min = "M1", 1
         elif acc >= 82:
@@ -297,11 +296,6 @@ def get_all_with_min(min_acc):
         time.sleep(0.2)
     res = sorted(res, key=lambda x: x["acc"], reverse=True)
     return res
-
-def get_winrate():
-    if total_trades == 0:
-        return 0
-    return int((total_wins / total_trades) * 100)
 
 def add_signal_to_account(best, entry_dt, expiry_dt, chat_id):
     global signal_id_counter, total_trades
@@ -343,22 +337,27 @@ async def signal_sync_loop(app):
                         total_wins += 1
                         balance += payout
                         sig["status"] = "WIN"
-                        sig["result"] = "WIN ✅"
+                        sig["result"] = "WIN"
                         sig["profit"] = payout
                     else:
                         total_losses += 1
                         balance -= sig["amount"]
                         sig["status"] = "LOSE"
-                        sig["result"] = "LOSE ❌"
+                        sig["result"] = "LOSE"
                         sig["profit"] = -sig["amount"]
                     sig["exit_price"] = exit_price
                     open_trades.remove(sig)
-                    msg = f"🔄 SIGNAL SYNC - OTCharts se\nSignal #{sig['id']} - {sig['pair']} {sig['sig']} - {sig['acc']}%\nAbhi Price: {sig['abhi_price']:.5f}\nEntry: {sig['entry_price']:.5f}\nExit: {exit_price:.5f}\nResult: {sig['result']} Profit: {sig['profit']:.2f}$\nBalance: {balance:.2f}$"
+                    msg = """SIGNAL SYNC - OTCharts se
+Signal #""" + str(sig["id"]) + " - " + sig["pair"] + " " + sig["sig"] + " - " + str(sig["acc"]) + """%
+Entry: """ + str(sig["entry_price"]) + """
+Exit: """ + str(exit_price) + """
+Result: """ + sig["result"] + " Profit: " + str(sig["profit"]) + """
+Balance: """ + str(balance)
                     if sig["chat_id"]:
                         await app.bot.send_message(chat_id=sig["chat_id"], text=msg)
             await asyncio.sleep(10)
         except Exception as e:
-            print(f"Sync Error: {e}")
+            print("Sync Error: " + str(e))
             await asyncio.sleep(10)
 
 async def auto_trade_loop(app):
@@ -371,7 +370,7 @@ async def auto_trade_loop(app):
                     continue
                 all_80 = get_all_with_min(80)
                 if all_80:
-                    msg = f"🤖 AUTO TRADE - OTCHARTS FREE - {len(all_80)} SIGNAL - NO MTG\n\n"
+                    msg = "AUTO TRADE - OTCHARTS FREE - " + str(len(all_80)) + " SIGNAL - NO MTG\n\n"
                     for best in all_80:
                         if any(t["pair"] == best["pair"] for t in open_trades):
                             continue
@@ -379,26 +378,36 @@ async def auto_trade_loop(app):
                             break
                         entry_dt, expiry_dt = make_entry_expiry(best, now)
                         sig = add_signal_to_account(best, entry_dt, expiry_dt, AUTO_CHAT_ID)
-                        emoji = "🟢" if "BUY" in best["sig"] else "🔴"
-                        msg += f"Signal #{sig['id']} - {best['pair']} {emoji} {best['sig']} - {best['acc']}%\nAbhi Price: {best['price']:.5f}\nEntry Price: {best['entry_price']:.5f}\nEntry Time: {entry_dt.strftime('%I:%M:%S %p')}\nExpiry: {expiry_dt.strftime('%I:%M:%S %p')}\n{best['wait_reason']}\n\n"
+                        emoji = "GREEN" if "BUY" in best["sig"] else "RED"
+                        msg += "Signal #" + str(sig["id"]) + " - " + best["pair"] + " " + emoji + " " + best["sig"] + " - " + str(best["acc"]) + "%\n"
+                        msg += "Abhi Price: " + str(best["price"]) + "\n"
+                        msg += "Entry Price: " + str(best["entry_price"]) + "\n"
+                        msg += "Entry Time: " + entry_dt.strftime('%I:%M:%S %p') + "\n"
+                        msg += "Expiry: " + expiry_dt.strftime('%I:%M:%S %p') + "\n"
+                        msg += best["wait_reason"] + "\n\n"
                     await app.bot.send_message(chat_id=AUTO_CHAT_ID, text=msg)
                 else:
                     await asyncio.sleep(30)
                     continue
             await asyncio.sleep(210)
         except Exception as e:
-            print(f"Auto Error: {e}")
+            print("Auto Error: " + str(e))
             await asyncio.sleep(30)
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    await update.message.reply_text("Bot - OTCHARTS FREE - NO QUOTEX LOGIN\n/signal - Signal lo\n/autostart - Auto ON\n/account - Account\n/balance - Balance")
+    msg = """Bot - OTCHARTS FREE - NO QUOTEX LOGIN
+/signal - Signal lo
+/autostart - Auto ON
+/account - Account
+/balance - Balance"""
+    await update.message.reply_text(msg)
 
 async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not OTCHARTS_KEY:
-        await update.message.reply_text("⚠️ OTCHARTS_API_KEY nahi hai - Render me dalo - otcharts.com se free key lo")
+        await update.message.reply_text("OTCHARTS_API_KEY nahi hai - Render me dalo - otcharts.com se free key lo")
         return
     if len(quotex_candles.get(PAIRS[0], [])) < 10:
-        await update.message.reply_text("OTCharts se Price aa raha hai - 60 Sec wait karo\n60 Sec baad phir /signal likhna")
+        await update.message.reply_text("OTCharts se Price aa raha hai - 60 Sec wait karo - 60 Sec baad phir /signal likhna")
         return
     await update.message.reply_text("OTCharts Free se Price le raha hun...")
     try:
@@ -411,31 +420,82 @@ async def signal_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
             await update.message.reply_text("OTCharts se abhi koi Signal nahi - 3-4 Min baad phir try karo")
             return
         now = datetime.now(timezone.utc) + timedelta(hours=5)
-        head = "⭐ RECOMMEND - OTCHARTS FREE - 80%+" if is_recommend else "⚠️ BEST AVAILABLE - OTCHARTS FREE"
-        msg = f"{head} - {len(all_80)} SIGNAL\n\n"
+        head = "RECOMMEND - OTCHARTS FREE - 80%+" if is_recommend else "BEST AVAILABLE - OTCHARTS FREE"
+        msg = head + " - " + str(len(all_80)) + " SIGNAL\n\n"
         for best in all_80[:3]:
             entry_dt, expiry_dt = make_entry_expiry(best, now)
             sig = add_signal_to_account(best, entry_dt, expiry_dt, update.effective_chat.id)
-            emoji = "🟢" if "BUY" in best["sig"] else "🔴"
+            emoji = "GREEN" if "BUY" in best["sig"] else "RED"
             button = "GREEN - UPAR" if "BUY" in best["sig"] else "RED - NEECHE"
             wait_sec = int((entry_dt - now).total_seconds())
-            msg += f"Signal #{sig['id']} - {best['pair']} {emoji} {best['sig']} - {best['acc']}%\nAbhi Price: {best['price']:.5f} - OTCharts se\nEntry Price: {best['entry_price']:.5f}\nEntry Time: {entry_dt.strftime('%I:%M:%S %p')} - {wait_sec} Sec baad\nExpiry: {expiry_dt.strftime('%I:%M:%S %p')} - {best['expiry_min']} Min baad\nDabao: {button}\n{best['wait_reason']}\n\n"
+            msg += "Signal #" + str(sig["id"]) + " - " + best["pair"] + " " + emoji + " " + best["sig"] + " - " + str(best["acc"]) + "%\n"
+            msg += "Abhi Price: " + str(best["price"]) + " - OTCharts se\n"
+            msg += "Entry Price: " + str(best["entry_price"]) + "\n"
+            msg += "Entry Time: " + entry_dt.strftime('%I:%M:%S %p') + " - " + str(wait_sec) + " Sec baad\n"
+            msg += "Expiry: " + expiry_dt.strftime('%I:%M:%S %p') + " - " + str(best["expiry_min"]) + " Min baad\n"
+            msg += "Dabao: " + button + "\n"
+            msg += best["wait_reason"] + "\n\n"
         await update.message.reply_text(msg)
     except Exception as e:
-        print(f"Signal Error: {e}")
+        print("Signal Error: " + str(e))
         await update.message.reply_text("Signal me Error - 1 Min baad phir try karo")
 
 async def account_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if not signal_account:
         await update.message.reply_text("Abhi koi Signal Account me nahi - /signal likho")
         return
-    msg = f"📒 SIGNAL ACCOUNT - OTCHARTS FREE\nBalance: {balance:.2f}$ Total: {len(signal_account)} Win: {total_wins} Lose: {total_losses}\n\n"
+    msg = "SIGNAL ACCOUNT - OTCHARTS FREE\nBalance: " + str(balance) + " Total: " + str(len(signal_account)) + " Win: " + str(total_wins) + " Lose: " + str(total_losses) + "\n\n"
     for s in signal_account[-5:]:
-        msg += f"#{s['id']} {s['pair']} {s['sig']} - {s['acc']}% - {s['status']} - Profit: {s['profit']:.2f}$\n"
+        msg += "#" + str(s["id"]) + " " + s["pair"] + " " + s["sig"] + " - " + str(s["acc"]) + "% - " + s["status"] + " - Profit: " + str(s["profit"]) + "\n"
     await update.message.reply_text(msg)
 
 async def autostart_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
     global auto_trading_on, AUTO_CHAT_ID
     auto_trading_on = True
     AUTO_CHAT_ID = update.effective_chat.id
-    await update.message.reply_text(f"✅ AUTO ON - OTCHARTS FREE - NO MT
+    await update.message.reply_text("AUTO ON - OTCHARTS FREE - NO MTG - Fix " + str(BASE_AMOUNT) + "$ - Balance: " + str(balance))
+    if not hasattr(context.application, 'auto_started'):
+        context.application.auto_started = True
+        asyncio.create_task(auto_trade_loop(context.application))
+        asyncio.create_task(signal_sync_loop(context.application))
+
+async def autostop_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    global auto_trading_on
+    auto_trading_on = False
+    await update.message.reply_text("AUTO OFF - Balance: " + str(balance))
+
+async def balance_cmd(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    msg = "Balance: " + str(balance) + "\nSource: OTCHARTS FREE\nTotal: " + str(len(signal_account)) + " Win: " + str(total_wins) + " Lose: " + str(total_losses) + "\nHar Trade: " + str(BASE_AMOUNT) + "$ - NO MTG"
+    await update.message.reply_text(msg)
+
+async def auto_price(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    text = update.message.text.strip().upper()
+    if text in ["SIGNAL", "SIGNALS", "ALLSIGNAL"] or text.endswith("_OTC"):
+        await signal_cmd(update, context)
+        return
+
+if __name__ == '__main__':
+    try:
+        keep_alive()
+        start_auto_refresher()
+        start_otcharts_ws()
+        print("Bot Started - OTCHARTS FREE")
+        if not TELEGRAM_TOKEN:
+            print("API_BOT nahi hai - Flask zinda rahega")
+            while True:
+                time.sleep(60)
+        application = ApplicationBuilder().token(TELEGRAM_TOKEN).build()
+        application.add_handler(CommandHandler("start", start))
+        application.add_handler(CommandHandler("signal", signal_cmd))
+        application.add_handler(CommandHandler("allsignal", signal_cmd))
+        application.add_handler(CommandHandler("autostart", autostart_cmd))
+        application.add_handler(CommandHandler("autostop", autostop_cmd))
+        application.add_handler(CommandHandler("balance", balance_cmd))
+        application.add_handler(CommandHandler("account", account_cmd))
+        application.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, auto_price))
+        application.run_polling(drop_pending_updates=True)
+    except Exception as e:
+        print("MAIN ERROR: " + str(e))
+        traceback.print_exc()
+        while True:
+            time.sleep(60)
